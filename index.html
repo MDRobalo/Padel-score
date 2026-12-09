@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f6f63">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Padel Games Teller</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Padel<br>Games</h1>
+    <div class="total">Spelersgames<b id="total">0</b></div>
+  </header>
+  <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Start een nieuwe sessie om de scores van vandaag bij te houden.</span><button id="startNew" type="button">Nieuwe sessie starten</button></div>
+  <div class="section">Teams</div>
+  <div class="teams" id="teams"></div>
+  <div class="section">Spelers</div>
+  <div class="list" id="list"></div>
+  <div class="bar">
+    <button id="undo" type="button">Laatste ongedaan maken</button>
+    <button id="lockLive" type="button">Stand vastzetten</button>
+    <button id="reset" type="button">Nieuwe sessie</button>
+  </div>
+  <div class="confirm" id="confirm" hidden>
+    <p class="hint">De huidige stand wordt opgeslagen met de datum van vandaag. Daarna gaan alle scores terug naar 0.</p>
+    <div class="bar">
+      <button id="cancel" type="button">Annuleren</button>
+      <button id="doReset" type="button" class="danger">Opslaan en nieuw</button>
+    </div>
+  </div>
+  <p class="hint">Tik op + als een speler een game wint. Scores blijven bewaard op dit apparaat.</p>
+  <div class="section" id="winsTitle" hidden>Ranglijst</div>
+  <div class="wins" id="wins"></div>
+  <p class="hint" id="winsHint" hidden></p>
+  <div class="section" id="archiveTitle" hidden>Eerdere sessies</div>
+  <div class="archive" id="archive"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
