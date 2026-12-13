@@ -95,3 +95,10 @@ button:focus-visible{outline:3px solid var(--court);outline-offset:2px}
 .past .ask button{padding:8px 12px;font-weight:600}
 .past .ask .danger{background:#c0392b;border-color:#c0392b;color:#fff}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.transfer{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.transfer[open]{display:flex}
+.transfer summary{cursor:pointer;font-weight:600;padding:4px 0}
+.transfer textarea{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);resize:vertical;margin-top:8px}
+.transfer .bar{margin-top:8px}
+.transfer .hint{margin-top:10px}
+#doImport{background:var(--court);border-color:var(--court);color:#fff}

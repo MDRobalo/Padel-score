@@ -274,6 +274,56 @@ lockBtn.onclick = () => {
   liveLocked = true; save(); render();
 };
 
+// ---------- Gegevens overzetten ----------
+const trBox = document.getElementById("transfer");
+const trOut = document.getElementById("exportBox");
+const trIn = document.getElementById("importBox");
+const trMsg = document.getElementById("transferMsg");
+const trImp = document.getElementById("doImport");
+let trArm = false;
+function trExport() {
+  return JSON.stringify({
+    app: "padel-games", v: 1,
+    live: { scores, teamScores, history: history.slice(-200), liveLocked },
+    sessions, adjust,
+  });
+}
+function trFill() { trOut.value = trExport(); }
+trBox.addEventListener("toggle", () => { if (trBox.open) trFill(); });
+document.getElementById("copyExport").onclick = () => {
+  trFill();
+  const done = () => { trMsg.textContent = "Code gekopieerd. Plak hem in het scorebord op het andere apparaat."; };
+  const fallback = () => { trOut.focus(); trOut.select(); trMsg.textContent = "Kopiëren lukte niet automatisch. De code is geselecteerd: kopieer hem zelf."; };
+  try { navigator.clipboard.writeText(trOut.value).then(done, fallback); } catch (e) { fallback(); }
+};
+trImp.onclick = () => {
+  let d;
+  try { d = JSON.parse(trIn.value.trim()); } catch (e) { d = null; }
+  if (!d || d.app !== "padel-games" || !Array.isArray(d.sessions) || !d.live) {
+    trMsg.textContent = "Deze code wordt niet herkend. Kopieer hem opnieuw via Code kopiëren op het andere apparaat.";
+    return;
+  }
+  if (!trArm) {
+    trArm = true;
+    trImp.textContent = "Zeker? Tik nogmaals om te vervangen";
+    setTimeout(() => { trArm = false; trImp.textContent = "Importeren"; }, 5000);
+    return;
+  }
+  trArm = false; trImp.textContent = "Importeren";
+  const L = d.live;
+  scores = {}; NAMES.forEach(n => { scores[n] = Number(L.scores && L.scores[n]) || 0; });
+  teamScores = TEAMS.map((t, i) => Number(L.teamScores && L.teamScores[i]) || 0);
+  history = Array.isArray(L.history) ? L.history : [];
+  liveLocked = !!L.liveLocked;
+  sessions = d.sessions.filter(x => x && x.scores && Array.isArray(x.teamScores));
+  adjust = (d.adjust && typeof d.adjust === "object") ? d.adjust : {};
+  save(); saveSessions();
+  try { localStorage.setItem(XKEY, JSON.stringify(adjust)); } catch (e) {}
+  render(); renderArchive(); trFill();
+  trIn.value = "";
+  trMsg.textContent = `Geïmporteerd: ${sessions.length} ${sessions.length === 1 ? "sessie" : "sessies"} en de huidige stand.`;
+};
+
 // ---------- Start ----------
 loadAll();
 if (needMigrate) save();

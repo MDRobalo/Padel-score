@@ -40,6 +40,16 @@
   <p class="hint" id="winsHint" hidden></p>
   <div class="section" id="archiveTitle" hidden>Eerdere sessies</div>
   <div class="archive" id="archive"></div>
+  <details class="transfer" id="transfer">
+    <summary>Gegevens overzetten naar een ander apparaat</summary>
+    <p class="hint">Kopieer deze code en plak hem in het scorebord op het andere apparaat of de andere website.</p>
+    <textarea id="exportBox" readonly rows="3" aria-label="Code om over te zetten"></textarea>
+    <div class="bar"><button id="copyExport" type="button">Code kopiëren</button></div>
+    <p class="hint">Of plak hier een code van een ander apparaat. Dit vervangt alle scores en sessies op dit apparaat.</p>
+    <textarea id="importBox" rows="3" placeholder="Plak hier de code" aria-label="Code plakken"></textarea>
+    <div class="bar"><button id="doImport" type="button">Importeren</button></div>
+    <p class="hint" id="transferMsg" role="status"></p>
+  </details>
 </div>
 <script src="app.js"></script>
 </body>
