@@ -1,0 +1,30 @@
+rules_version = '2';
+// Regels voor de online spellen van Padel Games Teller.
+// Plak dit in Firebase: Firestore Database > Regels, en klik op Publiceren.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /games/{gameId} {
+      function signedIn() { return request.auth != null; }
+      function uid() { return request.auth.uid; }
+
+      // Wie de (onraadbare) link heeft en ingelogd is, kan het spel lezen.
+      allow get: if signedIn();
+      // In je lijst zie je alleen spellen waar je aan meedoet.
+      allow list: if signedIn() && uid() in resource.data.members;
+      // Een nieuw online spel: jij bent eigenaar en enige deelnemer.
+      allow create: if signedIn()
+        && request.resource.data.owner == uid()
+        && request.resource.data.members == [uid()];
+      // Deelnemers mogen scoren en bewerken, maar de eigenaar niet veranderen.
+      // Wie nog niet meedoet, mag alleen zichzelf toevoegen (meedoen via de link).
+      allow update: if signedIn() && (
+        (uid() in resource.data.members && request.resource.data.owner == resource.data.owner)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+            && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
+            && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)
+      );
+      // Alleen de eigenaar kan het spel verwijderen.
+      allow delete: if signedIn() && resource.data.owner == uid();
+    }
+  }
+}

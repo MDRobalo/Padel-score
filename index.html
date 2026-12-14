@@ -14,43 +14,102 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Padel<br>Games</h1>
+    <div class="ttl">
+      <h1 id="gameName">Padel</h1>
+      <button id="openGames" class="linkbtn" type="button">Spellen en namen</button>
+    </div>
     <div class="total">Spelersgames<b id="total">0</b></div>
   </header>
-  <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Start een nieuwe sessie om de scores van vandaag bij te houden.</span><button id="startNew" type="button">Nieuwe sessie starten</button></div>
-  <div class="section">Teams</div>
-  <div class="teams" id="teams"></div>
-  <div class="section">Spelers</div>
-  <div class="list" id="list"></div>
-  <div class="bar">
-    <button id="undo" type="button">Laatste ongedaan maken</button>
-    <button id="lockLive" type="button">Stand vastzetten</button>
-    <button id="reset" type="button">Nieuwe sessie</button>
-  </div>
-  <div class="confirm" id="confirm" hidden>
-    <p class="hint">De huidige stand wordt opgeslagen met de datum van vandaag. Daarna gaan alle scores terug naar 0.</p>
-    <div class="bar">
-      <button id="cancel" type="button">Annuleren</button>
-      <button id="doReset" type="button" class="danger">Opslaan en nieuw</button>
+
+  <div class="account" id="account"></div>
+  <p class="notice" id="notice" hidden></p>
+
+  <!-- Spellen: wisselen, nieuw spel, namen, delen -->
+  <section class="panel" id="gamesPanel" hidden aria-labelledby="gamesTitle">
+    <div class="phead">
+      <h2 id="gamesTitle">Spellen</h2>
+      <button id="closeGames" class="linkbtn" type="button">Terug naar de stand</button>
     </div>
-  </div>
-  <p class="hint">Tik op + als een speler een game wint. Scores blijven bewaard op dit apparaat.</p>
-  <div class="section" id="winsTitle" hidden>Ranglijst</div>
-  <div class="wins" id="wins"></div>
-  <p class="hint" id="winsHint" hidden></p>
-  <div class="section" id="archiveTitle" hidden>Eerdere sessies</div>
-  <div class="archive" id="archive"></div>
+    <div class="glist" id="gameList"></div>
+    <div class="bar"><button id="newGameBtn" type="button" class="primary">Nieuw spel</button></div>
+
+    <form class="gform" id="newGame" hidden autocomplete="off">
+      <h3>Nieuw spel</h3>
+      <label class="full">Naam van het spel<input id="ngName" type="text" maxlength="40" placeholder="Bijvoorbeeld: Padel op dinsdag"></label>
+      <div class="egrid">
+        <label>Speler 1<input id="ngP1" type="text" maxlength="24" required></label>
+        <label>Speler 2<input id="ngP2" type="text" maxlength="24" required></label>
+        <label>Speler 3<input id="ngP3" type="text" maxlength="24" required></label>
+        <label>Speler 4<input id="ngP4" type="text" maxlength="24" required></label>
+      </div>
+      <label class="full">Speler 1 speelt samen met
+        <select id="ngPartner"><option value="1">Speler 2</option><option value="2">Speler 3</option><option value="3">Speler 4</option></select>
+      </label>
+      <p class="hint" id="ngTeams"></p>
+      <label class="check" id="ngCloudRow"><input id="ngCloud" type="checkbox"> Online, zodat anderen met de link kunnen meedoen</label>
+      <div class="ebar"><button type="button" id="ngCancel">Annuleren</button><button type="submit" class="esave">Spel starten</button></div>
+      <p class="hint" id="ngMsg" role="status"></p>
+    </form>
+
+    <div class="thisgame" id="thisGame" hidden>
+      <h3>Dit spel</h3>
+      <div class="bar" id="gameTools">
+        <button id="renameBtn" type="button">Namen aanpassen</button>
+        <button id="shareBtn" type="button">Deellink kopiëren</button>
+        <button id="goOnline" type="button">Online zetten</button>
+        <button id="deleteGame" type="button" class="danger-outline">Spel verwijderen</button>
+      </div>
+      <p class="hint" id="shareInfo"></p>
+      <input id="shareLink" class="sharelink" type="text" readonly hidden aria-label="Deellink">
+      <form class="gform" id="renameForm" hidden autocomplete="off">
+        <label class="full">Naam van het spel<input id="rnName" type="text" maxlength="40"></label>
+        <div class="egrid" id="rnPlayers"></div>
+        <p class="hint">De teams en alle scores blijven hetzelfde, alleen de namen veranderen.</p>
+        <div class="ebar"><button type="button" id="rnCancel">Annuleren</button><button type="submit" class="esave">Opslaan</button></div>
+      </form>
+      <p class="hint" id="toolMsg" role="status"></p>
+    </div>
+  </section>
+
+  <!-- De stand -->
+  <main id="board">
+    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Start een nieuwe sessie om de scores van vandaag bij te houden.</span><button id="startNew" type="button">Nieuwe sessie starten</button></div>
+    <div class="section">Teams</div>
+    <div class="teams" id="teams"></div>
+    <div class="section">Spelers</div>
+    <div class="list" id="list"></div>
+    <div class="bar">
+      <button id="undo" type="button">Laatste ongedaan maken</button>
+      <button id="lockLive" type="button">Stand vastzetten</button>
+      <button id="reset" type="button">Nieuwe sessie</button>
+    </div>
+    <div class="confirm" id="confirm" hidden>
+      <p class="hint">De huidige stand wordt opgeslagen met de datum van vandaag. Daarna gaan alle scores terug naar 0.</p>
+      <div class="bar">
+        <button id="cancel" type="button">Annuleren</button>
+        <button id="doReset" type="button" class="danger">Opslaan en nieuw</button>
+      </div>
+    </div>
+    <p class="hint" id="whereHint">Tik op + als een speler een game wint.</p>
+    <div class="section" id="winsTitle" hidden>Ranglijst</div>
+    <div class="wins" id="wins"></div>
+    <p class="hint" id="winsHint" hidden></p>
+    <div class="section" id="archiveTitle" hidden>Eerdere sessies</div>
+    <div class="archive" id="archive"></div>
+  </main>
+
   <details class="transfer" id="transfer">
     <summary>Gegevens overzetten naar een ander apparaat</summary>
-    <p class="hint">Kopieer deze code en plak hem in het scorebord op het andere apparaat of de andere website.</p>
+    <p class="hint">Kopieer de code van dit spel en plak hem in het scorebord op het andere apparaat of de andere website.</p>
     <textarea id="exportBox" readonly rows="3" aria-label="Code om over te zetten"></textarea>
     <div class="bar"><button id="copyExport" type="button">Code kopiëren</button></div>
-    <p class="hint">Of plak hier een code van een ander apparaat. Dit vervangt alle scores en sessies op dit apparaat.</p>
+    <p class="hint">Of plak hier een code. Dat maakt er een nieuw spel van, je huidige spellen blijven staan. Codes van het scorebord op claude.ai werken ook.</p>
     <textarea id="importBox" rows="3" placeholder="Plak hier de code" aria-label="Code plakken"></textarea>
     <div class="bar"><button id="doImport" type="button">Importeren</button></div>
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
+<script src="firebase-config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

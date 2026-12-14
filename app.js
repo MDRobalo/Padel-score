@@ -1,335 +1,542 @@
-// Padel Games Teller: houdt gewonnen games per speler en per team bij.
-// Alles wordt bewaard in localStorage op dit apparaat.
+// Padel Games Teller
+// Meerdere spellen, elk met eigen spelers en teams. Zonder inloggen staat alles op dit apparaat
+// (localStorage). Met Google-login (Firebase, zie firebase-config.js) kun je een spel online zetten
+// en delen, zodat iedereen met de link live meescoort.
 
-const NAMES = ["Elmer", "Johan", "John", "Michel"];
-const TEAMS = [
-  { name: "Johan & Elmer", members: ["Johan", "Elmer"] },
-  { name: "Michel & John", members: ["Michel", "John"] },
-];
+(() => {
+"use strict";
 
-const KEY = "padel-scores-v1";    // lopende sessie
-const AKEY = "padel-sessions-v1"; // eerdere sessies
-const XKEY = "padel-adjust-v1";   // handmatige correcties op de ranglijst
+// ---------- Hulpjes ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; const r = crypto.getRandomValues(new Uint8Array(n)); r.forEach(x => s += a[x % a.length]); return s; };
+const clone = o => JSON.parse(JSON.stringify(o));
+const LKEY = "padel-games-v2";
+const OLD = { live: "padel-scores-v1", sessions: "padel-sessions-v1", adjust: "padel-adjust-v1" };
 
-let scores = {};
-let history = [];
-let teamScores = [0, 0];
-let liveLocked = false;
-let needMigrate = false;
-let sessions = [];
-let adjust = {};
-
-function loadAll() {
-  try {
-    const s = JSON.parse(localStorage.getItem(KEY) || "null");
-    if (s) {
-      scores = s.scores || {};
-      history = s.history || [];
-      if (Array.isArray(s.teamScores)) teamScores = s.teamScores.map(Number);
-      liveLocked = !!s.liveLocked;
-      if (!s.lockMigrated) { liveLocked = true; needMigrate = true; }
-    }
-  } catch (e) {}
-  NAMES.forEach(n => { scores[n] = Number(scores[n]) || 0; });
-  try {
-    const x = JSON.parse(localStorage.getItem(XKEY) || "{}");
-    adjust = (x && typeof x === "object") ? x : {};
-  } catch (e) { adjust = {}; }
-  try {
-    const a = JSON.parse(localStorage.getItem(AKEY) || "[]");
-    sessions = Array.isArray(a) ? a.filter(x => x && x.scores && Array.isArray(x.teamScores)) : [];
-  } catch (e) { sessions = []; }
-}
-
-function save() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify({
-      scores, teamScores, history: history.slice(-200), liveLocked, lockMigrated: true,
-    }));
-  } catch (e) {}
-}
-function saveSessions() { try { localStorage.setItem(AKEY, JSON.stringify(sessions)); } catch (e) {} }
-
-function winnersOf(s) {
-  const ps = NAMES.map(n => Number(s.scores[n]) || 0);
-  const ts = TEAMS.map((t, i) => Number(s.teamScores[i]) || 0);
-  const pTop = Math.max(...ps), tTop = Math.max(...ts);
-  const pLead = NAMES.filter((n, i) => ps[i] === pTop);
-  const tLead = TEAMS.map((t, i) => i).filter(i => ts[i] === tTop);
-  return {
-    players: pTop > 0 ? pLead : [],
-    teams: tTop > 0 ? tLead : [],
-    tTie: tTop > 0 && tLead.length > 1,
+function arm(btn, label, armedLabel, action) {
+  let armed = false, t = null;
+  btn.textContent = label;
+  btn.onclick = () => {
+    if (!armed) { armed = true; btn.textContent = armedLabel; t = setTimeout(() => { armed = false; btn.textContent = label; }, 4000); return; }
+    clearTimeout(t); armed = false; btn.textContent = label; action();
   };
 }
 
-// ---------- Ranglijst (alle sessies opgeteld) ----------
-function renderWins() {
-  const w = document.getElementById("wins");
-  w.innerHTML = "";
-  const live = NAMES.some(n => scores[n] > 0) || teamScores.some(x => x > 0);
-  const all = live ? [{ scores, teamScores }, ...sessions] : sessions;
-  const show = all.length > 0 || Object.keys(adjust).length > 0;
-  document.getElementById("winsTitle").hidden = !show;
-  document.getElementById("winsHint").hidden = !show;
-  if (!show) return;
+// ---------- Spel-model ----------
+// spel = { id, name, cloud, owner, members[], players:[{id,name}], teams:[{members:[pid,pid]}],
+//          live:{scores:{pid:n}, teamScores:[a,b], history:[], locked}, sessions:[{id,date,scores,teamScores,locked}],
+//          adjust:{players:{pid:n}, teams:[a,b]}, created, updated }
+function makeGame(name, names, partnerIdx, cloud) {
+  const players = names.map((n, i) => ({ id: "p" + (i + 1), name: n.trim() }));
+  const a = ["p1", players[partnerIdx].id];
+  const b = players.map(p => p.id).filter(id => !a.includes(id));
+  return {
+    id: rid(), name: (name || "").trim() || "Padel", cloud: !!cloud, owner: null, members: [],
+    players, teams: [{ members: a }, { members: b }],
+    live: { scores: Object.fromEntries(players.map(p => [p.id, 0])), teamScores: [0, 0], history: [], locked: false },
+    sessions: [], adjust: { players: {}, teams: [0, 0] }, created: Date.now(), updated: Date.now(),
+  };
+}
+function normalize(g) {
+  g.players = Array.isArray(g.players) ? g.players : [];
+  g.teams = Array.isArray(g.teams) && g.teams.length === 2 ? g.teams : [{ members: [] }, { members: [] }];
+  g.live = g.live || {};
+  g.live.scores = g.live.scores || {};
+  g.players.forEach(p => { g.live.scores[p.id] = Number(g.live.scores[p.id]) || 0; });
+  g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
+  g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
+  g.live.locked = !!g.live.locked;
+  g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
+  g.sessions.forEach(s => { if (!s.id) s.id = rid(10); });
+  g.adjust = g.adjust || {}; g.adjust.players = g.adjust.players || {};
+  g.adjust.teams = [0, 1].map(i => Number((g.adjust.teams || [])[i]) || 0);
+  g.members = Array.isArray(g.members) ? g.members : [];
+  return g;
+}
+const pname = (g, pid) => (g.players.find(p => p.id === pid) || {}).name || "?";
+const tname = (g, i) => g.teams[i].members.map(pid => pname(g, pid)).join(" & ");
 
-  const gc = {}; NAMES.forEach(n => gc[n] = 0);
-  const tg = [0, 0];
-  all.forEach(s => {
-    NAMES.forEach(n => gc[n] += Number(s.scores[n]) || 0);
-    TEAMS.forEach((t, i) => tg[i] += Number(s.teamScores[i]) || 0);
+// Oude gegevens (versie met vaste namen) omzetten naar een spel
+const OLD_NAMES = ["Elmer", "Johan", "John", "Michel"];
+function fromV1(live, sessions, adjust) {
+  const g = makeGame("Padel", OLD_NAMES, 1, false);
+  g.teams = [{ members: ["p2", "p1"] }, { members: ["p4", "p3"] }]; // Johan & Elmer, Michel & John
+  const map = n => "p" + (OLD_NAMES.indexOf(n) + 1);
+  const conv = sc => Object.fromEntries(OLD_NAMES.map(n => [map(n), Number((sc || {})[n]) || 0]));
+  if (live) {
+    g.live.scores = conv(live.scores);
+    g.live.teamScores = (live.teamScores || [0, 0]).map(Number);
+    g.live.history = (live.history || []).map(h => String(h).startsWith("team:") ? h : (OLD_NAMES.includes(h) ? map(h) : null)).filter(Boolean);
+    g.live.locked = !!(live.liveLocked ?? live.locked);
+  }
+  g.sessions = (sessions || []).filter(s => s && s.scores).map(s => ({ id: rid(10), date: s.date, scores: conv(s.scores), teamScores: (s.teamScores || [0, 0]).map(Number), locked: !!s.locked }));
+  const adj = adjust || {};
+  OLD_NAMES.forEach(n => { if (adj["p" + n]) g.adjust.players[map(n)] = Number(adj["p" + n]) || 0; });
+  g.adjust.teams = [Number(adj.t0) || 0, Number(adj.t1) || 0];
+  return normalize(g);
+}
+
+// ---------- Opslag op dit apparaat ----------
+let store = { currentId: null, games: {} };
+function loadLocal() {
+  try { const s = JSON.parse(localStorage.getItem(LKEY) || "null"); if (s && s.games) store = s; } catch (e) {}
+  Object.values(store.games).forEach(normalize);
+  if (!Object.keys(store.games).length) {
+    // eerste keer met deze versie: oude gegevens meenemen als die er zijn
+    try {
+      const live = JSON.parse(localStorage.getItem(OLD.live) || "null");
+      const sessions = JSON.parse(localStorage.getItem(OLD.sessions) || "null");
+      const adjust = JSON.parse(localStorage.getItem(OLD.adjust) || "null");
+      if (live || (sessions && sessions.length)) {
+        const g = fromV1(live, sessions, adjust);
+        store.games[g.id] = g; store.currentId = g.id; saveLocal();
+      }
+    } catch (e) {}
+  }
+}
+function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify(store)); } catch (e) {} }
+const current = () => store.games[store.currentId] || null;
+
+// ---------- Firebase (optioneel) ----------
+const cloud = { on: false, auth: null, db: null, user: null, unsubGame: null, unsubList: null, pendingJoin: null };
+const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("laden mislukt: " + src)); document.head.appendChild(s); }); }
+async function initCloud() {
+  const cfg = window.PADEL_FIREBASE;
+  if (!cfg || !cfg.apiKey) { renderAccount(); return; }
+  try {
+    await loadScript(FB + "firebase-app-compat.js");
+    await loadScript(FB + "firebase-auth-compat.js");
+    await loadScript(FB + "firebase-firestore-compat.js");
+    firebase.initializeApp(cfg);
+    cloud.auth = firebase.auth();
+    cloud.db = firebase.firestore();
+    cloud.on = true;
+    cloud.auth.getRedirectResult().catch(e => notice("Inloggen mislukt: " + e.message));
+    cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
+  } catch (e) {
+    notice("Online functies zijn nu niet bereikbaar. Je kunt gewoon op dit apparaat verder.");
+  }
+  renderAccount();
+}
+async function login() {
+  const p = new firebase.auth.GoogleAuthProvider();
+  try { await cloud.auth.signInWithPopup(p); }
+  catch (e) {
+    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
+    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") notice("Inloggen mislukt: " + e.message);
+  }
+}
+function logout() { cloud.auth.signOut(); }
+const gref = id => cloud.db.collection("games").doc(id);
+
+function onAuth() {
+  renderAccount();
+  if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
+  if (cloud.user) {
+    notice("");
+    // online spellen waar ik aan meedoe in de lijst houden
+    cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
+      .onSnapshot(qs => {
+        qs.docs.forEach(d => { if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true }); });
+        saveLocal(); renderGames();
+      }, e => console.warn(e));
+    if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
+  }
+  watchCurrent();
+  render();
+}
+function watchCurrent() {
+  if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+  const g = current();
+  if (!g || !g.cloud || !cloud.on || !cloud.user) return;
+  const id = g.id;
+  cloud.unsubGame = gref(id).onSnapshot(snap => {
+    if (!snap.exists) { notice("Dit online spel bestaat niet meer."); return; }
+    store.games[id] = normalize({ ...snap.data(), id, cloud: true });
+    saveLocal(); render();
+  }, e => notice("Kan het online spel niet lezen: " + e.message));
+}
+async function joinGame(id) {
+  if (!cloud.on) { notice("Online spellen zijn op deze website nog niet ingesteld."); return; }
+  if (!cloud.user) { cloud.pendingJoin = id; notice("Log in met Google om dit gedeelde spel te openen."); return; }
+  try {
+    const ref = gref(id);
+    const snap = await ref.get();
+    if (!snap.exists) { notice("Dit gedeelde spel bestaat niet (meer)."); return; }
+    if (!(snap.data().members || []).includes(cloud.user.uid)) await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
+    store.games[id] = normalize({ ...snap.data(), id, cloud: true });
+    openGame(id);
+    notice("Je doet nu mee met " + store.games[id].name + ".");
+  } catch (e) { notice("Meedoen lukte niet: " + e.message); }
+}
+async function putOnline(g) {
+  const data = clone(g); delete data.cloud; delete data.id;
+  data.owner = cloud.user.uid; data.members = [cloud.user.uid]; data.updated = Date.now();
+  await gref(g.id).set(data);
+  store.games[g.id] = normalize({ ...data, id: g.id, cloud: true });
+}
+
+// Elke wijziging loopt via mutate: lokaal direct, online via een transactie op de nieuwste versie
+function mutate(fn) {
+  const g = current(); if (!g) return;
+  if (g.cloud) {
+    if (!cloud.on || !cloud.user) { notice("Log in met Google om dit online spel te wijzigen."); return; }
+    fn(g); render();
+    const ref = gref(g.id);
+    cloud.db.runTransaction(async t => {
+      const s = await t.get(ref);
+      if (!s.exists) throw new Error("spel niet gevonden");
+      const d = normalize({ ...s.data(), id: g.id }); fn(d); d.updated = Date.now();
+      const out = clone(d); delete out.cloud; delete out.id; t.set(ref, out);
+    }).catch(e => notice("Opslaan mislukt: " + e.message));
+  } else {
+    fn(g); g.updated = Date.now(); saveLocal(); render();
+  }
+}
+
+// ---------- Weergave ----------
+function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+
+const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
+function renderAccount() {
+  const a = $("account");
+  if (!cloud.on) { a.innerHTML = ""; return; }
+  if (cloud.user) {
+    a.innerHTML = `<span class="who"><span>Ingelogd als <b></b></span></span><button type="button" id="logoutBtn">Uitloggen</button>`;
+    a.querySelector("b").textContent = cloud.user.displayName || cloud.user.email || "Google-account";
+    $("logoutBtn").onclick = logout;
+  } else {
+    a.innerHTML = `<span>Log in om spellen online te delen.</span><button type="button" class="google" id="loginBtn">${GOOGLE_G}Inloggen met Google</button>`;
+    $("loginBtn").onclick = login;
+  }
+}
+
+function renderGames() {
+  const g = current();
+  const list = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const el = $("gameList");
+  el.innerHTML = list.length ? list.map(x => `<button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
+      <span class="gn">${esc(x.name)}</span><span class="badge${x.cloud ? " on" : ""}">${x.cloud ? "Online" : "Dit apparaat"}</span>
+      <span class="gp">${esc(tname(x, 0))} tegen ${esc(tname(x, 1))}</span></button>`).join("")
+    : `<p class="hint">Nog geen spellen. Start een nieuw spel met je eigen namen.</p>`;
+  el.querySelectorAll(".gitem").forEach(b => b.onclick = () => { openGame(b.dataset.id); $("gamesPanel").hidden = true; });
+
+  const canCloud = cloud.on && !!cloud.user;
+  $("ngCloud").disabled = !canCloud; if (!canCloud) $("ngCloud").checked = false;
+  $("ngCloudRow").classList.toggle("off", !canCloud);
+  $("ngCloudRow").hidden = !cloud.on;
+
+  $("thisGame").hidden = !g;
+  if (!g) return;
+  $("shareBtn").hidden = !g.cloud;
+  $("goOnline").hidden = g.cloud || !cloud.on;
+  $("goOnline").disabled = !canCloud;
+  const own = !g.cloud || (cloud.user && g.owner === cloud.user.uid);
+  $("deleteGame").dataset.label = own ? "Spel verwijderen" : "Spel uit mijn lijst halen";
+  if (!$("deleteGame").textContent.startsWith("Zeker")) $("deleteGame").textContent = $("deleteGame").dataset.label;
+  $("shareInfo").textContent = g.cloud
+    ? "Dit spel staat online. Iedereen die de deellink opent en inlogt met Google kan meescoren."
+    : (cloud.on ? (canCloud ? "Dit spel staat alleen op dit apparaat. Zet het online om het te delen." : "Dit spel staat alleen op dit apparaat. Log in met Google om het online te zetten.") : "Dit spel staat alleen op dit apparaat.");
+}
+
+function render() {
+  const g = current();
+  $("board").hidden = !g;
+  $("gameName").textContent = g ? g.name : "Padel";
+  document.title = g ? g.name + " · Padel Games Teller" : "Padel Games Teller";
+  renderGames();
+  if (!g) { $("total").textContent = "0"; return; }
+  const L = g.live, sc = L.scores, P = g.players;
+  const sorted = [...P].sort((a, b) => sc[b.id] - sc[a.id]);
+  const top = sorted.length ? sc[sorted[0].id] : 0;
+  const leaders = P.filter(p => sc[p.id] === top && top > 0).map(p => p.id);
+  $("total").textContent = P.reduce((s, p) => s + sc[p.id], 0);
+  $("whereHint").textContent = "Tik op + als een speler een game wint. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
+
+  const list = $("list"); list.innerHTML = "";
+  P.forEach(p => {
+    const rank = sorted.findIndex(x => sc[x.id] === sc[p.id]) + 1;
+    const lead = leaders.includes(p.id);
+    const el = document.createElement("div");
+    el.className = "player" + (lead ? " lead" : "");
+    el.innerHTML = `<div class="rank">${rank}.</div>
+      <div class="info"><div class="name">${esc(p.name)}</div><div class="tag">${lead ? (leaders.length > 1 ? "Gedeeld aan kop" : "Aan kop") : "games gewonnen"}</div></div>
+      <div class="ctrl">
+        <button class="minus" type="button" aria-label="Game eraf bij ${esc(p.name)}" ${sc[p.id] === 0 || L.locked ? "disabled" : ""}>−</button>
+        <div class="score" aria-live="polite">${sc[p.id]}</div>
+        <button class="plus" type="button" aria-label="Game erbij voor ${esc(p.name)}" ${L.locked ? "disabled" : ""}>+</button>
+      </div>`;
+    el.querySelector(".plus").onclick = () => mutate(d => { if (d.live.locked) return; d.live.scores[p.id] = (d.live.scores[p.id] || 0) + 1; d.live.history.push(p.id); });
+    el.querySelector(".minus").onclick = () => mutate(d => {
+      if (d.live.locked || !(d.live.scores[p.id] > 0)) return;
+      d.live.scores[p.id]--; const i = d.live.history.lastIndexOf(p.id); if (i > -1) d.live.history.splice(i, 1);
+    });
+    list.appendChild(el);
   });
 
-  document.getElementById("winsHint").textContent =
-    `Gewonnen games = alle gewonnen games bij elkaar opgeteld. Gebaseerd op ${all.length} ${all.length === 1 ? "sessie" : "sessies"}${live ? ", inclusief de lopende sessie (telt mee met de stand van nu)" : ""}.`;
+  const tot = L.teamScores, tEl = $("teams"); tEl.innerHTML = "";
+  [0, 1].forEach(i => {
+    const lead = tot[i] > tot[1 - i], tie = tot[0] === tot[1] && tot[0] > 0;
+    const d = document.createElement("div");
+    d.className = "team" + (lead ? " lead" : "");
+    d.innerHTML = `<div class="tname">${esc(tname(g, i))}</div><div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${lead ? "Voor met " + (tot[i] - tot[1 - i]) : tie ? "Gelijk" : "games"}</div><div class="ctrl"><button class="minus" type="button" aria-label="Game eraf bij ${esc(tname(g, i))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="Game erbij voor ${esc(tname(g, i))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
+    d.querySelector(".plus").onclick = () => mutate(x => { if (x.live.locked) return; x.live.teamScores[i]++; x.live.history.push("team:" + i); });
+    d.querySelector(".minus").onclick = () => mutate(x => {
+      if (x.live.locked || !(x.live.teamScores[i] > 0)) return;
+      x.live.teamScores[i]--; const k = x.live.history.lastIndexOf("team:" + i); if (k > -1) x.live.history.splice(k, 1);
+    });
+    tEl.appendChild(d);
+    if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
+  });
 
+  $("undo").disabled = L.history.length === 0 || L.locked;
+  $("liveLock").hidden = !L.locked;
+  $("lockLive").hidden = L.locked;
+  renderWins(g);
+  renderArchive(g);
+}
+
+function renderWins(g) {
+  const w = $("wins"); w.innerHTML = "";
+  const L = g.live;
+  const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
+  const all = live ? [{ scores: L.scores, teamScores: L.teamScores }, ...g.sessions] : g.sessions;
+  const hasAdj = Object.values(g.adjust.players).some(Boolean) || g.adjust.teams.some(Boolean);
+  const show = all.length > 0 || hasAdj;
+  $("winsTitle").hidden = !show; $("winsHint").hidden = !show;
+  if (!show) return;
+  const gc = {}; g.players.forEach(p => gc[p.id] = 0); const tg = [0, 0];
+  all.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
+  $("winsHint").textContent = `Gewonnen games = alle gewonnen games bij elkaar opgeteld. Gebaseerd op ${all.length} ${all.length === 1 ? "sessie" : "sessies"}${live ? ", inclusief de lopende sessie (telt mee met de stand van nu)" : ""}.`;
   const board = (title, label, rows) => {
     rows.sort((a, b) => b.g - a.g);
-    const best = rows[0];
-    let pos = 0, prev = null;
+    const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
-      if (!prev || r.g !== prev.g) pos = k + 1;
-      prev = r;
+      if (!prev || r.g !== prev.g) pos = k + 1; prev = r;
       const top = best.g > 0 && r.g === best.g;
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${r.name}</span></td><td><span class="num">${r.g}</span></td></tr>`;
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="num">${r.g}</span></td></tr>`;
     }).join("");
-    const el = document.createElement("div");
-    el.className = "board";
+    const el = document.createElement("div"); el.className = "board";
     el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Gewonnen games</th></tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  board("Teams", "Team", TEAMS.map((t, i) => ({
-    name: t.name, g: Math.max(0, tg[i] + (Number(adjust["t" + i]) || 0)),
-  })));
-  board("Spelers", "Speler", NAMES.map(n => ({
-    name: n, g: Math.max(0, gc[n] + (Number(adjust["p" + n]) || 0)),
-  })));
+  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), g: Math.max(0, tg[i] + g.adjust.teams[i]) })));
+  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, g: Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)) })));
 }
 
-// ---------- Eerdere sessies ----------
-function renderArchive() {
-  renderWins();
-  const a = document.getElementById("archive");
-  a.innerHTML = "";
-  document.getElementById("archiveTitle").hidden = sessions.length === 0;
+function winnersOf(g, s) {
+  const ps = g.players.map(p => Number(s.scores[p.id]) || 0), ts = [0, 1].map(i => Number(s.teamScores[i]) || 0);
+  const pTop = Math.max(...ps), tTop = Math.max(...ts);
+  return {
+    players: pTop > 0 ? g.players.filter((p, i) => ps[i] === pTop).map(p => p.name) : [],
+    teams: tTop > 0 ? [0, 1].filter(i => ts[i] === tTop) : [],
+    tTie: tTop > 0 && ts[0] === ts[1],
+  };
+}
 
-  sessions.forEach((s, idx) => {
+function renderArchive(g) {
+  const a = $("archive"); a.innerHTML = "";
+  $("archiveTitle").hidden = g.sessions.length === 0;
+  g.sessions.forEach(s => {
     const d = new Date(s.date);
     const day = d.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const time = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
-    const r = winnersOf(s);
+    const r = winnersOf(g, s);
     const winP = r.players.join(" & ") || "-";
-    const winT = (r.teams.map(i => TEAMS[i].name).join(" / ") || "-") + (r.tTie ? " (gelijk)" : "");
-
-    const el = document.createElement("div");
-    el.className = "past";
-    el.innerHTML = `<div class="head"><div class="date">${day}<span>${time}</span></div>${s.locked
+    const winT = (r.teams.map(i => tname(g, i)).join(" / ") || "-") + (r.tTie ? " (gelijk)" : "");
+    const el = document.createElement("div"); el.className = "past";
+    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${s.locked
         ? `<span class="lock">🔒 Vastgezet</span>`
-        : `<span class="acts"><button class="del edit" type="button" aria-label="Sessie van ${day} bewerken">Bewerken</button><button class="del remove" type="button" aria-label="Sessie van ${day} verwijderen">Verwijderen</button></span>`}</div>
-      <div class="winner">Winnaar: ${winP} · Team: ${winT}</div>
-      <div class="row teamrow">${TEAMS.map((t, i) => `<span>${t.name}: <b>${s.teamScores[i]}</b></span>`).join("")}</div>
-      <div class="row">${NAMES.map(n => `<span>${n} <b>${s.scores[n] || 0}</b></span>`).join("")}</div>
+        : `<span class="acts"><button class="del edit" type="button">Bewerken</button><button class="del remove" type="button">Verwijderen</button></span>`}</div>
+      <div class="winner">Winnaar: ${esc(winP)} · Team: ${esc(winT)}</div>
+      <div class="row teamrow">${[0, 1].map(i => `<span>${esc(tname(g, i))}: <b>${Number(s.teamScores[i]) || 0}</b></span>`).join("")}</div>
+      <div class="row">${g.players.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>Deze sessie verwijderen?</span><button class="no" type="button">Annuleren</button><button class="danger yes" type="button">Verwijderen</button></div>
       <div class="editform" hidden>
-        <div class="egrid">${TEAMS.map((t, i) => `<label>${t.name}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
-        <div class="egrid">${NAMES.map(n => `<label>${n}<input type="number" min="0" inputmode="numeric" data-p="${n}" value="${Number(s.scores[n]) || 0}"></label>`).join("")}</div>
+        <div class="egrid">${[0, 1].map(i => `<label>${esc(tname(g, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
+        <div class="egrid">${g.players.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
         <p class="hint">Na opslaan wordt deze sessie vastgezet en kun je hem niet meer bewerken of verwijderen.</p>
         <div class="ebar"><button class="ecancel" type="button">Annuleren</button><button class="esave" type="button">Opslaan en vastzetten</button></div>
       </div>`;
     a.appendChild(el);
     if (s.locked) return;
-
-    const ask = el.querySelector(".ask");
-    const form = el.querySelector(".editform");
+    const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
-    el.querySelector(".yes").onclick = () => {
-      if (sessions[idx] && sessions[idx].locked) return;
-      sessions.splice(idx, 1); saveSessions(); renderArchive();
-    };
-    el.querySelector(".edit").onclick = () => {
-      ask.hidden = true; form.hidden = false;
-      const f = form.querySelector("input"); if (f) f.focus();
-    };
-    el.querySelector(".ecancel").onclick = () => renderArchive();
+    el.querySelector(".yes").onclick = () => mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1 && !x.sessions[i].locked) x.sessions.splice(i, 1); });
+    el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
+    el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
       const val = i => Math.max(0, parseInt(i.value, 10) || 0);
-      form.querySelectorAll("input[data-t]").forEach(i => { s.teamScores[+i.dataset.t] = val(i); });
-      form.querySelectorAll("input[data-p]").forEach(i => { s.scores[i.dataset.p] = val(i); });
-      s.locked = true;
-      saveSessions(); renderArchive();
+      const ts = {}, ps = {};
+      form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
+      form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
+      mutate(x => {
+        const t = x.sessions.find(y => y.id === s.id); if (!t || t.locked) return;
+        Object.entries(ts).forEach(([k, v]) => t.teamScores[+k] = v);
+        Object.entries(ps).forEach(([k, v]) => t.scores[k] = v);
+        t.locked = true;
+      });
     };
   });
 }
 
-// ---------- Lopende sessie ----------
-function render() {
-  const list = document.getElementById("list");
-  const sorted = [...NAMES].sort((a, b) => scores[b] - scores[a]);
-  const top = scores[sorted[0]];
-  const leaders = NAMES.filter(n => scores[n] === top && top > 0);
-  document.getElementById("total").textContent = NAMES.reduce((s, n) => s + scores[n], 0);
-
-  list.innerHTML = "";
-  NAMES.forEach(n => {
-    const rank = sorted.findIndex(x => scores[x] === scores[n]) + 1;
-    const lead = leaders.includes(n);
-    const el = document.createElement("div");
-    el.className = "player" + (lead ? " lead" : "");
-    el.innerHTML = `<div class="rank">${rank}.</div>
-      <div class="info"><div class="name">${n}</div><div class="tag">${lead ? (leaders.length > 1 ? "Gedeeld aan kop" : "Aan kop") : "games gewonnen"}</div></div>
-      <div class="ctrl">
-        <button class="minus" type="button" aria-label="Game eraf bij ${n}" ${scores[n] === 0 ? "disabled" : ""}>−</button>
-        <div class="score" aria-live="polite">${scores[n]}</div>
-        <button class="plus" type="button" aria-label="Game erbij voor ${n}">+</button>
-      </div>`;
-    el.querySelector(".plus").onclick = () => { scores[n]++; history.push(n); save(); render(); };
-    el.querySelector(".minus").onclick = () => {
-      if (scores[n] > 0) {
-        scores[n]--;
-        const i = history.lastIndexOf(n); if (i > -1) history.splice(i, 1);
-        save(); render();
-      }
-    };
-    list.appendChild(el);
-  });
-
-  document.getElementById("undo").disabled = history.length === 0 || liveLocked;
-  renderWins();
-
-  const tot = teamScores;
-  const tEl = document.getElementById("teams");
-  tEl.innerHTML = "";
-  TEAMS.forEach((t, i) => {
-    const lead = tot[i] > tot[1 - i];
-    const tie = tot[0] === tot[1] && tot[0] > 0;
-    const d = document.createElement("div");
-    d.className = "team" + (lead ? " lead" : "");
-    d.innerHTML = `<div class="tname">${t.name}</div><div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${lead ? "Voor met " + (tot[i] - tot[1 - i]) : tie ? "Gelijk" : "games"}</div><div class="ctrl"><button class="minus" type="button" aria-label="Game eraf bij ${t.name}" ${tot[i] === 0 ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="Game erbij voor ${t.name}">+</button></div>`;
-    d.querySelector(".plus").onclick = () => { teamScores[i]++; history.push("team:" + i); save(); render(); };
-    d.querySelector(".minus").onclick = () => {
-      if (teamScores[i] > 0) {
-        teamScores[i]--;
-        const k = history.lastIndexOf("team:" + i); if (k > -1) history.splice(k, 1);
-        save(); render();
-      }
-    };
-    tEl.appendChild(d);
-    if (i === 0) {
-      const v = document.createElement("div");
-      v.className = "vs"; v.textContent = "vs";
-      tEl.appendChild(v);
-    }
-  });
-
-  document.getElementById("liveLock").hidden = !liveLocked;
-  document.getElementById("lockLive").hidden = liveLocked;
-  if (liveLocked) {
-    document.querySelectorAll("#list .ctrl button, #teams .ctrl button").forEach(b => { b.disabled = true; b.onclick = null; });
-  }
+// ---------- Spellen beheren ----------
+function openGame(id) {
+  if (!store.games[id]) return;
+  store.currentId = id; saveLocal();
+  watchCurrent(); render();
+  try { history.replaceState(null, "", location.pathname + location.search + (store.games[id].cloud ? "#spel-" + id : "")); } catch (e) {}
 }
 
-// ---------- Knoppen ----------
-document.getElementById("undo").onclick = () => {
-  const n = history.pop();
-  if (n && n.startsWith("team:")) {
-    const i = +n.slice(5);
-    if (teamScores[i] > 0) teamScores[i]--;
-  } else if (n && scores[n] > 0) {
-    scores[n]--;
+const ngInputs = () => ["ngP1", "ngP2", "ngP3", "ngP4"].map(id => $(id));
+function ngTeamsText() {
+  const n = ngInputs().map((x, i) => x.value.trim() || "Speler " + (i + 1));
+  const pi = +$("ngPartner").value;
+  const a = [n[0], n[pi]], b = n.filter((_, i) => i !== 0 && i !== pi);
+  $("ngTeams").textContent = `Teams: ${a.join(" & ")} tegen ${b.join(" & ")}`;
+  [...$("ngPartner").options].forEach(o => { o.textContent = n[+o.value]; });
+}
+function showNewGame() { $("gamesPanel").hidden = false; $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
+ngInputs().forEach(x => x.addEventListener("input", ngTeamsText));
+$("ngPartner").addEventListener("change", ngTeamsText);
+$("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
+$("ngCancel").onclick = () => { $("newGame").hidden = true; };
+$("newGame").addEventListener("submit", async e => {
+  e.preventDefault();
+  const names = ngInputs().map(x => x.value.trim());
+  if (names.some(n => !n)) { $("ngMsg").textContent = "Vul de namen van alle vier de spelers in."; return; }
+  if (new Set(names.map(n => n.toLowerCase())).size < 4) { $("ngMsg").textContent = "Geef elke speler een andere naam."; return; }
+  const g = makeGame($("ngName").value, names, +$("ngPartner").value, false);
+  store.games[g.id] = g;
+  if ($("ngCloud").checked && cloud.user) {
+    try { await putOnline(g); } catch (err) { $("ngMsg").textContent = "Online zetten mislukt, het spel staat nu op dit apparaat: " + err.message; }
   }
-  save(); render();
-};
+  saveLocal(); $("newGame").reset(); $("newGame").hidden = true; $("gamesPanel").hidden = true;
+  openGame(g.id);
+});
 
-const conf = document.getElementById("confirm");
-document.getElementById("reset").onclick = () => { conf.hidden = false; };
-document.getElementById("cancel").onclick = () => { conf.hidden = true; };
-document.getElementById("startNew").onclick = () => {
-  document.getElementById("doReset").click();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-};
-document.getElementById("doReset").onclick = () => {
-  const any = NAMES.some(n => scores[n] > 0) || teamScores.some(x => x > 0);
-  if (any) {
-    sessions.unshift({ date: new Date().toISOString(), scores: { ...scores }, teamScores: [...teamScores], locked: liveLocked });
-    saveSessions(); renderArchive();
-  }
-  NAMES.forEach(n => scores[n] = 0);
-  teamScores = [0, 0]; history = []; liveLocked = false;
-  save(); conf.hidden = true; render();
-};
+$("openGames").onclick = () => { const p = $("gamesPanel"); p.hidden = !p.hidden; if (!p.hidden) { renderGames(); p.scrollIntoView({ behavior: "smooth", block: "start" }); } };
+$("closeGames").onclick = () => { $("gamesPanel").hidden = true; };
 
-const lockBtn = document.getElementById("lockLive");
-let lockArm = false;
-lockBtn.onclick = () => {
-  if (!lockArm) {
-    lockArm = true;
-    lockBtn.textContent = "Zeker? Tik nogmaals";
-    setTimeout(() => { lockArm = false; lockBtn.textContent = "Stand vastzetten"; }, 4000);
-    return;
-  }
-  lockArm = false;
-  lockBtn.textContent = "Stand vastzetten";
-  liveLocked = true; save(); render();
+$("renameBtn").onclick = () => {
+  const g = current(); if (!g) return;
+  $("rnName").value = g.name;
+  $("rnPlayers").innerHTML = g.players.map((p, i) => `<label>Speler ${i + 1}<input type="text" maxlength="24" data-pid="${esc(p.id)}" value="${esc(p.name)}"></label>`).join("");
+  $("renameForm").hidden = false; $("toolMsg").textContent = "";
 };
+$("rnCancel").onclick = () => { $("renameForm").hidden = true; };
+$("renameForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("rnName").value.trim();
+  const names = {}; let empty = false;
+  $("rnPlayers").querySelectorAll("input").forEach(i => { const v = i.value.trim(); if (!v) empty = true; names[i.dataset.pid] = v; });
+  if (empty) { $("toolMsg").textContent = "Geef elke speler een naam."; return; }
+  mutate(x => { if (name) x.name = name; x.players.forEach(p => { if (names[p.id]) p.name = names[p.id]; }); });
+  $("renameForm").hidden = true; $("toolMsg").textContent = "Namen opgeslagen.";
+});
+
+$("shareBtn").onclick = () => {
+  const g = current(); if (!g || !g.cloud) return;
+  const url = location.origin + location.pathname + "#spel-" + g.id;
+  const box = $("shareLink"); box.value = url; box.hidden = false;
+  const done = () => { $("toolMsg").textContent = "Link gekopieerd. Stuur hem naar je medespelers: ze openen hem en loggen in met Google."; };
+  const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = "Kopieer de link hierboven en stuur hem naar je medespelers."; };
+  try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
+};
+$("goOnline").onclick = async () => {
+  const g = current(); if (!g || g.cloud || !cloud.user) return;
+  try { await putOnline(g); saveLocal(); openGame(g.id); $("toolMsg").textContent = "Het spel staat nu online. Kopieer de deellink om anderen te laten meedoen."; }
+  catch (e) { $("toolMsg").textContent = "Online zetten mislukt: " + e.message; }
+};
+(() => {
+  const btn = $("deleteGame"); let armed = false, t = null;
+  btn.onclick = async () => {
+    if (!armed) { armed = true; btn.textContent = "Zeker? Tik nogmaals"; t = setTimeout(() => { armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen"; }, 4000); return; }
+    clearTimeout(t); armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen";
+    const g = current(); if (!g) return;
+    try {
+      if (g.cloud && cloud.user) {
+        if (g.owner === cloud.user.uid) await gref(g.id).delete();
+        else await gref(g.id).update({ members: firebase.firestore.FieldValue.arrayRemove(cloud.user.uid) });
+      }
+    } catch (e) { $("toolMsg").textContent = "Verwijderen mislukt: " + e.message; return; }
+    if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+    delete store.games[g.id];
+    const next = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    store.currentId = next ? next.id : null; saveLocal();
+    if (next) openGame(next.id); else { render(); showNewGame(); }
+    $("toolMsg").textContent = "";
+  };
+})();
+
+// ---------- Knoppen van de stand ----------
+$("undo").onclick = () => mutate(x => {
+  if (x.live.locked) return;
+  const n = x.live.history.pop();
+  if (n && n.startsWith("team:")) { const i = +n.slice(5); if (x.live.teamScores[i] > 0) x.live.teamScores[i]--; }
+  else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
+});
+const conf = $("confirm");
+$("reset").onclick = () => { conf.hidden = false; };
+$("cancel").onclick = () => { conf.hidden = true; };
+function newSession() {
+  mutate(x => {
+    const L = x.live;
+    const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
+    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), scores: { ...L.scores }, teamScores: [...L.teamScores], locked: L.locked });
+    x.players.forEach(p => L.scores[p.id] = 0);
+    L.teamScores = [0, 0]; L.history = []; L.locked = false;
+  });
+  conf.hidden = true;
+}
+$("doReset").onclick = newSession;
+$("startNew").onclick = () => { newSession(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+arm($("lockLive"), "Stand vastzetten", "Zeker? Tik nogmaals", () => mutate(x => { x.live.locked = true; }));
 
 // ---------- Gegevens overzetten ----------
-const trBox = document.getElementById("transfer");
-const trOut = document.getElementById("exportBox");
-const trIn = document.getElementById("importBox");
-const trMsg = document.getElementById("transferMsg");
-const trImp = document.getElementById("doImport");
-let trArm = false;
-function trExport() {
-  return JSON.stringify({
-    app: "padel-games", v: 1,
-    live: { scores, teamScores, history: history.slice(-200), liveLocked },
-    sessions, adjust,
-  });
+const trBox = $("transfer"), trOut = $("exportBox"), trIn = $("importBox"), trMsg = $("transferMsg");
+function trFill() {
+  const g = current();
+  if (!g) { trOut.value = ""; return; }
+  const out = clone(g); delete out.cloud; delete out.members; delete out.owner;
+  trOut.value = JSON.stringify({ app: "padel-score", v: 2, spel: out });
 }
-function trFill() { trOut.value = trExport(); }
 trBox.addEventListener("toggle", () => { if (trBox.open) trFill(); });
-document.getElementById("copyExport").onclick = () => {
+$("copyExport").onclick = () => {
   trFill();
+  if (!trOut.value) { trMsg.textContent = "Er is nog geen spel om over te zetten."; return; }
   const done = () => { trMsg.textContent = "Code gekopieerd. Plak hem in het scorebord op het andere apparaat."; };
   const fallback = () => { trOut.focus(); trOut.select(); trMsg.textContent = "Kopiëren lukte niet automatisch. De code is geselecteerd: kopieer hem zelf."; };
   try { navigator.clipboard.writeText(trOut.value).then(done, fallback); } catch (e) { fallback(); }
 };
-trImp.onclick = () => {
-  let d;
-  try { d = JSON.parse(trIn.value.trim()); } catch (e) { d = null; }
-  if (!d || d.app !== "padel-games" || !Array.isArray(d.sessions) || !d.live) {
-    trMsg.textContent = "Deze code wordt niet herkend. Kopieer hem opnieuw via Code kopiëren op het andere apparaat.";
-    return;
-  }
-  if (!trArm) {
-    trArm = true;
-    trImp.textContent = "Zeker? Tik nogmaals om te vervangen";
-    setTimeout(() => { trArm = false; trImp.textContent = "Importeren"; }, 5000);
-    return;
-  }
-  trArm = false; trImp.textContent = "Importeren";
-  const L = d.live;
-  scores = {}; NAMES.forEach(n => { scores[n] = Number(L.scores && L.scores[n]) || 0; });
-  teamScores = TEAMS.map((t, i) => Number(L.teamScores && L.teamScores[i]) || 0);
-  history = Array.isArray(L.history) ? L.history : [];
-  liveLocked = !!L.liveLocked;
-  sessions = d.sessions.filter(x => x && x.scores && Array.isArray(x.teamScores));
-  adjust = (d.adjust && typeof d.adjust === "object") ? d.adjust : {};
-  save(); saveSessions();
-  try { localStorage.setItem(XKEY, JSON.stringify(adjust)); } catch (e) {}
-  render(); renderArchive(); trFill();
+arm($("doImport"), "Importeren", "Zeker? Tik nogmaals", () => {
+  let d; try { d = JSON.parse(trIn.value.trim()); } catch (e) { d = null; }
+  let g = null;
+  if (d && d.app === "padel-score" && d.spel) g = normalize(clone(d.spel));
+  else if (d && d.app === "padel-games" && d.live) g = fromV1(d.live, d.sessions, d.adjust);
+  if (!g || g.players.length !== 4) { trMsg.textContent = "Deze code wordt niet herkend. Kopieer hem opnieuw via Code kopiëren op het andere apparaat."; return; }
+  g.id = rid(); g.cloud = false; g.owner = null; g.members = []; g.updated = Date.now();
+  store.games[g.id] = g; saveLocal(); openGame(g.id);
   trIn.value = "";
-  trMsg.textContent = `Geïmporteerd: ${sessions.length} ${sessions.length === 1 ? "sessie" : "sessies"} en de huidige stand.`;
-};
+  trMsg.textContent = `Geïmporteerd als nieuw spel "${g.name}" met ${g.sessions.length} ${g.sessions.length === 1 ? "sessie" : "sessies"}.` + (cloud.user ? " Zet het online via Spellen en namen om het te delen." : "");
+});
 
 // ---------- Start ----------
-loadAll();
-if (needMigrate) save();
+loadLocal();
+const m = location.hash.match(/^#spel-([A-Za-z0-9]{10,40})$/);
+if (m) {
+  if (store.games[m[1]]) store.currentId = m[1];
+  else cloud.pendingJoin = m[1];
+}
 render();
-renderArchive();
+if (!current() && !cloud.pendingJoin) showNewGame();
+initCloud().then(() => {
+  if (cloud.pendingJoin && !cloud.on) notice("Dit is een link naar een gedeeld spel, maar online spellen zijn op deze website nog niet ingesteld.");
+  else if (cloud.pendingJoin && !cloud.user) notice("Log in met Google om dit gedeelde spel te openen.");
+});
 
-function resync() { loadAll(); render(); renderArchive(); }
-window.addEventListener("storage", e => { if (e.key === KEY || e.key === AKEY || e.key === XKEY) resync(); });
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resync(); });
+window.addEventListener("storage", e => { if (e.key === LKEY) { loadLocal(); render(); } });
+})();

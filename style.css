@@ -102,3 +102,38 @@ button:focus-visible{outline:3px solid var(--court);outline-offset:2px}
 .transfer .bar{margin-top:8px}
 .transfer .hint{margin-top:10px}
 #doImport{background:var(--court);border-color:var(--court);color:#fff}
+/* Spellen, account en formulieren */
+main{display:flex;flex-direction:column;gap:16px}
+.ttl{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.ttl h1{overflow-wrap:anywhere}
+.linkbtn{border:0;padding:4px 0;color:var(--court);font-weight:600;font-size:.95rem;text-decoration:underline;text-underline-offset:3px;border-radius:4px}
+.account{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.9rem;color:var(--muted)}
+.account:empty{display:none}
+.account .who{display:flex;align-items:center;gap:8px;min-width:0}
+.account .who span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.account button{padding:8px 12px;font-weight:600}
+.account .google{background:var(--surface);color:var(--fg);display:inline-flex;align-items:center;gap:8px}
+.badge{display:inline-block;font-size:.7rem;font-weight:600;text-transform:uppercase;letter-spacing:.08em;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.badge.on{border-color:var(--court);color:var(--court)}
+.notice{margin:0;padding:10px 14px;border-radius:12px;border:1px solid var(--court);background:color-mix(in srgb,var(--court) 10%,var(--surface));font-size:.95rem}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:14px}
+.phead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.panel h2,.panel h3{font-family:var(--display);font-weight:800;text-transform:uppercase;letter-spacing:.03em;margin:0;line-height:1.1}
+.panel h2{font-size:1.5rem}
+.panel h3{font-size:1.15rem;color:var(--court)}
+.glist{display:flex;flex-direction:column;gap:8px}
+.gitem{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 10px;text-align:left;padding:10px 12px;border-radius:12px;width:100%}
+.gitem.cur{border-color:var(--court);box-shadow:inset 4px 0 0 var(--court)}
+.gitem .gn{font-family:var(--display);font-weight:600;font-size:1.2rem;text-transform:uppercase;letter-spacing:.03em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitem .gp{grid-column:1/-1;font-size:.85rem;color:var(--muted)}
+.gform{display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);padding-top:14px}
+.gform label.full{display:flex;flex-direction:column;gap:4px;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.gform input[type=text],.gform select{font:inherit;font-size:1.05rem;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;text-transform:none;letter-spacing:0}
+.gform .check{display:flex;align-items:center;gap:10px;font-size:.95rem}
+.gform .check input{width:22px;height:22px;accent-color:var(--court)}
+.gform .check.off{opacity:.55}
+.primary{background:var(--court);border-color:var(--court);color:#fff}
+.danger-outline{color:#c0392b;border-color:color-mix(in srgb,#c0392b 50%,var(--line))}
+.thisgame{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:14px}
+.sharelink{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box}
+.bar button:disabled{opacity:.45;cursor:default}
