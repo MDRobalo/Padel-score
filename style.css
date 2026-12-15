@@ -164,3 +164,5 @@ main{display:flex;flex-direction:column;gap:16px}
 .loginbox span{color:var(--fg)}
 .account .google.big{padding:10px 14px;font-size:1rem;border-color:color-mix(in srgb,var(--fg) 25%,var(--line))}
 .account .google:disabled{opacity:.6;cursor:progress}
+.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpi b{font-size:1.7rem}

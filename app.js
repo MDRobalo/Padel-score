@@ -369,46 +369,29 @@ function renderRank(g) {
   done.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
   [0, 1].forEach(i => tg[i] = Math.max(0, tg[i] + g.adjust.teams[i]));
-  // winst / gelijk / verlies per team, spelers krijgen de uitslag van hun team
-  const tr = [0, 1].map(() => ({ w: 0, d: 0, l: 0 }));
-  done.forEach(s => { const r = matchResult(s); if (r === -1) { tr[0].d++; tr[1].d++; } else { tr[r].w++; tr[1 - r].l++; } });
-  const draws = done.filter(s => matchResult(s) === -1).length;
   const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
 
   $("rankKpis").innerHTML = [
-    [done.length, done.length === 1 ? "wedstrijd gespeeld" : "wedstrijden gespeeld"],
-    [draws, "gelijkspel" + (draws === 1 ? "" : "en")],
-    [totalGames, "spelersgames totaal"],
-    [tg[0] + tg[1], "teamgames totaal"],
+    [done.length, done.length === 1 ? "sessie gespeeld" : "sessies gespeeld"],
+    [totalGames, "spelersgames"],
+    [tg[0] + tg[1], "teamgames"],
   ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
 
-  const board = (title, label, rows, cols = ["Gesp", "Gespeeld", "Games"]) => {
-    rows.sort((a, b) => b.w - a.w || b.d - a.d || a.l - b.l || b.g - a.g);
-    const key = r => [r.w, r.d, r.l, r.g].join("|");
+  const board = (title, label, rows) => {
+    rows.sort((a, b) => b.g - a.g);
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
-      if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
-      const top = (best.w > 0 || best.g > 0) && key(r) === key(best);
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td><td><span class="n w">${r.w}</span></td><td><span class="n">${r.d}</span></td><td><span class="n">${r.l}</span></td><td><span class="n">${r.g}</span></td></tr>`;
+      if (!prev || r.g !== prev.g) pos = k + 1; prev = r;
+      const top = best.g > 0 && r.g === best.g;
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td><td><span class="n w">${r.g}</span></td></tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide";
-    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th><abbr title="${cols[1]}">${cols[0]}</abbr></th><th><abbr title="Gewonnen">W</abbr></th><th><abbr title="Gelijk">G</abbr></th><th><abbr title="Verloren">V</abbr></th><th>${cols[2]}</th></tr></thead><tbody>${body}</tbody></table>`;
+    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Sessies</th><th>Wins</th></tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, ...tr[i], g: tg[i] })));
-  // spelers per sessie: meeste games wint (gedeeld bij gelijke stand), minste games verliest, de rest gelijk
-  const pr = {}; g.players.forEach(p => pr[p.id] = { w: 0, d: 0, l: 0 });
-  done.forEach(s => {
-    const v = g.players.map(p => Number(s.scores[p.id]) || 0), hi = Math.max(...v), lo = Math.min(...v);
-    g.players.forEach((p, i) => {
-      if (hi === lo) pr[p.id].d++;
-      else if (v[i] === hi) pr[p.id].w++;
-      else if (v[i] === lo) pr[p.id].l++;
-      else pr[p.id].d++;
-    });
-  });
-  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, p: done.length, ...pr[p.id], g: gc[p.id] })), ["Sessies", "Gespeelde sessies", "Wins"]);
-  $("winsHint").textContent = "Gesp/Sessies = gespeeld, W = gewonnen, G = gelijk, V = verloren, Wins (spelers) = gewonnen games. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Bij de spelers wint per sessie wie de meeste games heeft (gedeeld bij een gelijke stand), verliest wie de minste heeft en speelt de rest gelijk. Games en Wins = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
+  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, g: tg[i] })));
+  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
+  $("winsHint").textContent = "Sessies = aantal gespeelde sessies. Wins = alle gewonnen games bij elkaar opgeteld" + (live ? ", inclusief de lopende sessie." : ".");
 }
 
 function winnersOf(g, s) {
