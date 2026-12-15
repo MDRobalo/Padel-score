@@ -198,7 +198,7 @@ function watchCurrent() {
 }
 async function joinGame(id) {
   if (!cloud.on) { notice("Online spellen zijn op deze website nog niet ingesteld."); return; }
-  if (!cloud.user) { cloud.pendingJoin = id; notice("Log in met Google om dit gedeelde spel te openen."); return; }
+  if (!cloud.user) { cloud.pendingJoin = id; needLogin("Log in met Google om dit gedeelde spel te openen."); return; }
   try {
     const ref = gref(id);
     const snap = await ref.get();
@@ -220,7 +220,7 @@ async function putOnline(g) {
 function mutate(fn) {
   const g = current(); if (!g) return;
   if (g.cloud) {
-    if (!cloud.on || !cloud.user) { notice("Log in met Google om dit online spel te wijzigen."); return; }
+    if (!cloud.on || !cloud.user) { needLogin("Log in met Google om dit online spel te wijzigen."); return; }
     fn(g); render();
     const ref = gref(g.id);
     cloud.db.runTransaction(async t => {
@@ -235,22 +235,27 @@ function mutate(fn) {
 }
 
 // ---------- Weergave ----------
+function needLogin(msg) {
+  notice(msg + " De knop Inloggen met Google staat in het menu.");
+  $("gamesPanel").hidden = false; syncMenu(); renderGames();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
 
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
 function renderAccount() {
   const a = $("account");
   if (cloud.loading) {
-    a.innerHTML = `<div class="loginbox"><span>Log in om samen live te scoren.</span><button type="button" class="google big" disabled>${GOOGLE_G}Inloggen met Google</button></div>`;
+    a.innerHTML = `<span>Log in om spellen online te delen en samen live te scoren.</span><button type="button" class="google big" disabled>${GOOGLE_G}Inloggen met Google</button>`;
     return;
   }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
-    a.innerHTML = `<span class="who"><span>Ingelogd als <b></b></span></span><button type="button" id="logoutBtn">Uitloggen</button>`;
+    a.innerHTML = `<span class="who"><span>Ingelogd met Google als <b></b></span></span><button type="button" id="logoutBtn">Uitloggen</button>`;
     a.querySelector("b").textContent = cloud.user.displayName || cloud.user.email || "Google-account";
     $("logoutBtn").onclick = logout;
   } else {
-    a.innerHTML = `<div class="loginbox"><span>Log in om samen live te scoren.</span><button type="button" class="google big" id="loginBtn">${GOOGLE_G}Inloggen met Google</button></div>`;
+    a.innerHTML = `<span>Log in om spellen online te delen en samen live te scoren.</span><button type="button" class="google big" id="loginBtn">${GOOGLE_G}Inloggen met Google</button>`;
     $("loginBtn").onclick = login;
   }
 }
@@ -262,8 +267,8 @@ function renderGames() {
   const list = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const el = $("gameList");
   el.innerHTML = list.length ? list.map(x => `<button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
-      <span class="gn">${esc(x.name)}</span><span class="badge${x.cloud ? " on" : ""}">${x.cloud ? "Online" : "Dit apparaat"}</span>
-      <span class="gp">${esc(tname(x, 0))} tegen ${esc(tname(x, 1))}</span></button>`).join("")
+      <span class="gn">${esc(x.name)}</span><span class="gcount"><b>${x.sessions.length}</b> ${x.sessions.length === 1 ? "sessie" : "sessies"}</span>
+      <span class="gp">${esc(tname(x, 0))} tegen ${esc(tname(x, 1))}</span><span class="badge${x.cloud ? " on" : ""}">${x.cloud ? "Online" : "Dit apparaat"}</span></button>`).join("")
     : `<p class="hint">Nog geen spellen. Start een nieuw spel met je eigen namen.</p>`;
   el.querySelectorAll(".gitem").forEach(b => b.onclick = () => { openGame(b.dataset.id); $("gamesPanel").hidden = true; syncMenu(); });
 
@@ -302,12 +307,11 @@ function render() {
   route();
   document.title = g ? g.name + " · Padel Games Teller" : "Padel Games Teller";
   renderGames();
-  if (!g) { $("total").textContent = "0"; return; }
+  if (!g) return;
   const L = g.live, sc = L.scores, P = g.players;
   const sorted = [...P].sort((a, b) => sc[b.id] - sc[a.id]);
   const top = sorted.length ? sc[sorted[0].id] : 0;
   const leaders = P.filter(p => sc[p.id] === top && top > 0).map(p => p.id);
-  $("total").textContent = P.reduce((s, p) => s + sc[p.id], 0);
   $("whereHint").textContent = "Tik op + als een duo of speler een game wint. Klaar? Tik op Sessie opslaan: de eindstand komt bij Sessies en telt mee in de ranglijst. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
 
   const list = $("list"); list.innerHTML = "";
@@ -621,7 +625,7 @@ render();
 if (!current() && !cloud.pendingJoin) showNewGame();
 initCloud().then(() => {
   if (cloud.pendingJoin && !cloud.on) notice("Dit is een link naar een gedeeld spel, maar online spellen zijn op deze website nog niet ingesteld.");
-  else if (cloud.pendingJoin && !cloud.user) notice("Log in met Google om dit gedeelde spel te openen.");
+  else if (cloud.pendingJoin && !cloud.user) needLogin("Log in met Google om dit gedeelde spel te openen.");
 });
 
 window.addEventListener("storage", e => { if (e.key === LKEY) { loadLocal(); render(); } });

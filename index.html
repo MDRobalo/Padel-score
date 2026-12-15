@@ -15,29 +15,17 @@
 <div class="wrap">
   <header>
     <h1>Padel<br>Games</h1>
-    <div class="hright">
-      <button id="openGames" class="menubtn" type="button" aria-label="Spellen, namen en delen" aria-expanded="false" title="Spellen, namen en delen"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
-      <div class="total">Spelersgames<b id="total">0</b></div>
-    </div>
+    <button id="openGames" class="menubtn" type="button" aria-label="Menu: spellen en account" aria-expanded="false" aria-controls="gamesPanel" title="Spellen en account"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
   </header>
-
-  <div class="account" id="account"></div>
-  <p class="notice" id="notice" hidden></p>
-
-  <nav class="tabs" aria-label="Pagina's">
-    <a href="#stand" data-view="stand">Stand</a>
-    <a href="#sessies" data-view="sessies">Sessies</a>
-    <a href="#ranglijst" data-view="ranglijst">Ranglijst</a>
-  </nav>
 
   <!-- Spellen: wisselen, nieuw spel, namen, delen -->
   <section class="panel" id="gamesPanel" hidden aria-labelledby="gamesTitle">
     <div class="phead">
-      <h2 id="gamesTitle">Spellen</h2>
-      <button id="closeGames" class="linkbtn" type="button">Terug naar de stand</button>
+      <h2 id="gamesTitle">Mijn spellen</h2>
+      <button id="closeGames" class="linkbtn" type="button">Sluiten</button>
     </div>
     <div class="glist" id="gameList"></div>
-    <div class="bar"><button id="newGameBtn" type="button" class="primary">Nieuw spel</button></div>
+    <div class="bar"><button id="newGameBtn" type="button" class="primary">+ Nieuw spel starten</button></div>
 
     <form class="gform" id="newGame" hidden autocomplete="off">
       <h3>Nieuw spel</h3>
@@ -75,7 +63,20 @@
       </form>
       <p class="hint" id="toolMsg" role="status"></p>
     </div>
+    <div class="acct">
+      <h3>Account</h3>
+      <div class="account" id="account"></div>
+    </div>
   </section>
+
+  <p class="notice" id="notice" hidden></p>
+
+  <nav class="tabs" aria-label="Pagina's">
+    <a href="#stand" data-view="stand">Stand</a>
+    <a href="#sessies" data-view="sessies">Sessies</a>
+    <a href="#ranglijst" data-view="ranglijst">Ranglijst</a>
+  </nav>
+
 
   <!-- De stand -->
   <main id="board">

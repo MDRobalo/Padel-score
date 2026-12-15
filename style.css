@@ -175,3 +175,15 @@ main{display:flex;flex-direction:column;gap:16px}
 .seg input{width:18px;height:18px;margin:0;accent-color:#fff}
 .seg label:has(input:checked){background:var(--court);color:#fff}
 .seg label:has(input:focus-visible){outline:3px solid var(--court);outline-offset:2px}
+/* Menu */
+header{align-items:flex-start}
+.gitem{grid-template-columns:1fr auto}
+.gitem .gcount{font-size:.85rem;color:var(--muted);white-space:nowrap}
+.gitem .gcount b{font-family:var(--display);font-size:1.4rem;color:var(--fg);font-variant-numeric:tabular-nums}
+.gitem .gp{grid-column:1/2}
+.gitem .badge{justify-self:end}
+.acct{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:14px}
+.acct .account{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.acct .account:empty{display:none}
+.acct .account button{width:100%;justify-content:center;padding:12px}
+.acct:has(.account:empty){display:none}
