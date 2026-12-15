@@ -587,7 +587,10 @@ function renderRank(g) {
       const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
       const n = Number(s.teamScores[i]) || 0;
       e.p++; e.g += n; duoGames += n;
-      if (r === -1) e.d++; else if (r === i) e.w++; else e.l++;
+      // duo's tellen in duo-games: bij een gelijke sessie gaan alle games van die sessie naar G,
+      // anders zijn je eigen games W en de games van het andere duo V
+      const opp = Number(s.teamScores[1 - i]) || 0;
+      if (r === -1) e.d += n + opp; else { e.w += n; e.l += opp; }
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
