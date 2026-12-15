@@ -379,26 +379,24 @@ function renderRank(g) {
 
   // wdl: ook winst / gelijk / verlies tonen (alleen bij teams)
   const board = (title, label, rows, wdl) => {
-    rows.sort(wdl ? (a, b) => b.w - a.w || a.l - b.l || b.g - a.g : (a, b) => b.g - a.g);
-    const key = r => wdl ? [r.w, r.l, r.g].join("|") : String(r.g);
+    rows.sort(wdl ? (a, b) => b.w - a.w || a.l - b.l : (a, b) => b.g - a.g);
+    const key = r => wdl ? [r.w, r.l].join("|") : String(r.g);
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
-      const top = (best.g > 0 || (wdl && best.w > 0)) && key(r) === key(best);
-      const mid = wdl ? `<td><span class="n">${r.w}</span></td><td><span class="n">${r.l}</span></td>` : "";
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td>${mid}<td><span class="n w">${r.g}</span></td></tr>`;
+      const top = (wdl ? best.w > 0 : best.g > 0) && key(r) === key(best);
+      const tail = wdl ? `<td><span class="n w">${r.w}</span></td><td><span class="n">${r.l}</span></td>` : `<td><span class="n w">${r.g}</span></td>`;
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td>${tail}</tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide";
-    const hmid = wdl ? `<th><abbr title="Gewonnen">W</abbr></th><th><abbr title="Verloren">V</abbr></th>` : "";
-    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Sessies</th>${hmid}<th>Wins</th></tr></thead><tbody>${body}</tbody></table>`;
+    const htail = wdl ? `<th><abbr title="Gewonnen games">W</abbr></th><th><abbr title="Verloren games">V</abbr></th>` : `<th>Wins</th>`;
+    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Sessies</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  // team: het team met de meeste teamgames wint de sessie; gelijkspel telt niet mee
-  const tr = [0, 1].map(() => ({ w: 0, l: 0 }));
-  done.forEach(s => { const r = matchResult(s); if (r !== -1) { tr[r].w++; tr[1 - r].l++; } });
-  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, ...tr[i], g: tg[i] })), true);
+  // team: W = gewonnen games, V = verloren games (= games van het andere duo)
+  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, w: tg[i], l: tg[1 - i] })), true);
   board("Spelers", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
-  $("winsHint").textContent = "Sessies = aantal gespeelde sessies. Wins = alle gewonnen games bij elkaar opgeteld" + (live ? ", inclusief de lopende sessie" : "") + ". Teams: W = gewonnen, V = verloren. Het team met de meeste teamgames wint de sessie. Gelijkspel telt niet mee. W en V tellen alleen afgesloten sessies.";
+  $("winsHint").textContent = "Sessies = aantal gespeelde sessies. Wins = alle gewonnen games bij elkaar opgeteld" + (live ? ", inclusief de lopende sessie" : "") + ". Teams: W = gewonnen games, V = verloren games (de games die het andere duo won).";
 }
 
 function winnersOf(g, s) {
