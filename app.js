@@ -164,14 +164,41 @@ async function initCloud() {
     cloud.db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
     cloud.on = true; cloud.loading = false;
     cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: e.message })));
-    cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
+    cloud.auth.onAuthStateChanged(u => {
+      cloud.user = u; onAuth();
+      try { if (u && u.email) localStorage.setItem("padel-last-email", u.email); } catch (e) {}
+    });
+    if (cfg.googleClientId) initFastLogin(cfg.googleClientId);
   } catch (e) {
     cloud.loading = false;
     notice(t("cloud.down"));
   }
   renderAccount();
 }
+// Snel inloggen: Google's eigen inlogvenster geeft direct een sleutel terug, die we aan Firebase geven.
+// Dat slaat de trage tussenpagina van Firebase in het popup-venster over.
+// Werkt alleen als googleClientId in firebase-config.js staat; anders de gewone Firebase-popup.
+function initFastLogin(clientId) {
+  loadScript("https://accounts.google.com/gsi/client").then(() => {
+    cloud.tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId, scope: "openid email profile",
+      callback: async r => {
+        const done = cloud.loginDone; cloud.loginDone = null;
+        try {
+          if (r.error) throw new Error(r.error_description || r.error);
+          await cloud.auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(null, r.access_token));
+        } catch (e) { notice(t("login.fail", { msg: e.message })); }
+        if (done) done();
+      },
+      error_callback: () => { const done = cloud.loginDone; cloud.loginDone = null; if (done) done(); },
+    });
+  }).catch(() => {});
+}
 async function login() {
+  if (cloud.tokenClient) {
+    let hint = ""; try { hint = localStorage.getItem("padel-last-email") || ""; } catch (e) {}
+    return new Promise(res => { cloud.loginDone = res; cloud.tokenClient.requestAccessToken({ prompt: "", hint }); });
+  }
   const p = new firebase.auth.GoogleAuthProvider();
   try { await cloud.auth.signInWithPopup(p); }
   catch (e) {
