@@ -561,7 +561,7 @@ function renderRank(g) {
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
   const done = g.sessions;
-  const gc = {}, pp = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; });
+  const gc = {}, pp = {}, pr = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; pr[p.id] = { w: 0, d: 0, l: 0 }; });
   const duos = {}; let duoGames = 0;
   g.teams.forEach(d => { duos[duoKey(d)] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 }; });
   done.forEach(s => {
@@ -572,7 +572,10 @@ function renderRank(g) {
       const n = Number(s.teamScores[i]) || 0;
       e.p++; e.g += n; duoGames += n;
       if (r === -1) e.d++; else if (r === i) e.w++; else e.l++;
-      d.members.forEach(pid => { pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; });
+      d.members.forEach(pid => {
+        pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0;
+        if (pr[pid]) { if (r === -1) pr[pid].d++; else if (r === i) pr[pid].w++; else pr[pid].l++; }
+      });
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
@@ -580,27 +583,24 @@ function renderRank(g) {
   $("rankKpis").innerHTML = [[done.length, done.length === 1 ? "kpi.session" : "kpi.sessions"], [duoGames, "kpi.duoGames"], [totalGames, "kpi.indivGames"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
 
-  const board = (title, sub, label, rows, wdl) => {
-    rows.sort(wdl ? (a, b) => b.w - a.w || b.d - a.d || a.l - b.l || b.g - a.g : (a, b) => b.g - a.g);
-    const key = r => wdl ? [r.w, r.d, r.l, r.g].join("|") : String(r.g);
+  // kind "duo": Sessies, W, G, V. kind "spelers": Sessies, W, G, V, Wins (gewonnen games)
+  const board = (title, sub, label, rows, kind) => {
+    const wins = kind === "spelers";
+    rows.sort((a, b) => b.w - a.w || b.d - a.d || a.l - b.l || (wins ? b.g - a.g : 0));
+    const key = r => [r.w, r.d, r.l, wins ? r.g : 0].join("|");
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
-      const top = (wdl ? best.w > 0 : best.g > 0) && key(r) === key(best);
-      const tail = wdl
-        ? `<td><span class="n w">${r.w}</span></td><td><span class="n">${r.d}</span></td><td><span class="n">${r.l}</span></td><td><span class="n">${r.g}</span></td>`
-        : `<td><span class="n w">${r.g}</span></td>`;
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td>${tail}</tr>`;
+      const top = best && (best.w > 0 || (wins && best.g > 0)) && key(r) === key(best);
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td><td><span class="n w">${r.w}</span></td><td><span class="n">${r.d}</span></td><td><span class="n">${r.l}</span></td>${wins ? `<td><span class="n">${r.g}</span></td>` : ""}</tr>`;
     }).join("");
-    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = wdl ? "duo" : "spelers";
-    const htail = wdl
-      ? `<th><abbr title="${esc(t("rank.wT"))}">${esc(t("rank.w"))}</abbr></th><th><abbr title="${esc(t("rank.dT"))}">${esc(t("rank.d"))}</abbr></th><th><abbr title="${esc(t("rank.lT"))}">${esc(t("rank.l"))}</abbr></th><th>${esc(t("rank.games"))}</th>`
-      : `<th>${esc(t("rank.wins"))}</th>`;
-    el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th><th>${esc(t("rank.sessions"))}</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
+    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = kind;
+    const head = `<th><abbr title="${esc(t("rank.wT"))}">${esc(t("rank.w"))}</abbr></th><th><abbr title="${esc(t("rank.dT"))}">${esc(t("rank.d"))}</abbr></th><th><abbr title="${esc(t("rank.lT"))}">${esc(t("rank.l"))}</abbr></th>` + (wins ? `<th>${esc(t("rank.wins"))}</th>` : "");
+    el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th><th>${esc(t("rank.sessions"))}</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  board(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"), Object.values(duos), true);
-  board(t("rank.plTitle"), t("rank.plSub"), t("rank.player"), g.players.map(p => ({ name: p.name, p: pp[p.id], g: gc[p.id] })), false);
+  board(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"), Object.values(duos), "duo");
+  board(t("rank.plTitle"), t("rank.plSub"), t("rank.player"), g.players.map(p => ({ name: p.name, p: pp[p.id], ...pr[p.id], g: gc[p.id] })), "spelers");
   applyRankMode();
   $("winsHint").textContent = t("rank.hint") + (live ? t("rank.hintLive") : "");
 }
