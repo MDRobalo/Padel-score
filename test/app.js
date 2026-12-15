@@ -283,6 +283,7 @@ function route() {
   $("viewGames").hidden = v !== "spellen";
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
+  $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
   document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   // gegevens overzetten: alleen voor wie het spel heeft gemaakt
   $("transfer").hidden = v !== "stand" || !(g && g.cloud && cloud.user && g.owner === cloud.user.uid);
@@ -492,7 +493,6 @@ function render() {
   $("benched").textContent = bench.length ? t("stand.bench", { names: bench.map(p => p.name).join(", ") }) : "";
   const canPick = isFresh(g) && g.teams.length > 2;
   $("pickHint").hidden = !canPick;
-  $("unsavedBox").hidden = !!g.cloud;
   const free = g.players.filter(p => !p.uid);
   $("claimBox").hidden = !(cloud.user && g.cloud && !myPid(g) && free.length);
   if (!$("claimBox").hidden) $("claimSel").innerHTML = free.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
