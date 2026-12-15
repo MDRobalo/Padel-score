@@ -200,6 +200,14 @@ async function uploadPending() {
   const done = [];
   for (const g of pending) {
     try {
+      // staat dit spel al online (bijv. de oude hoofdcompetitie)? Dan wint de online versie en uploaden we niets.
+      const snap = await gref(g.id).get();
+      if (snap.exists) {
+        if (!(snap.data().members || []).includes(cloud.user.uid)) await gref(g.id).update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
+        store.games[g.id] = normalize({ ...(await gref(g.id).get()).data(), id: g.id, cloud: true });
+        if (temp && temp.id === g.id) temp = null;
+        continue;
+      }
       await putOnline(g);
       if (temp && temp.id === g.id) temp = null;
       done.push(`"${g.name}"`);
@@ -283,6 +291,12 @@ function route() {
 }
 window.addEventListener("hashchange", () => { menuOpen = false; render(); window.scrollTo({ top: 0 }); });
 $("openMenu").onclick = () => setMenu(!menuOpen);
+// de titel gaat altijd naar de startpagina
+document.querySelector("h1 .home").addEventListener("click", e => {
+  e.preventDefault(); menuOpen = false; notice("");
+  if (location.hash !== "#start") location.hash = "#start"; else render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
 $("closeMenu").onclick = () => setMenu(false);
 document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; }));
 $("langBtn").onclick = () => {

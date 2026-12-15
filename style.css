@@ -187,3 +187,73 @@ header{align-items:flex-start}
 .acct .account:empty{display:none}
 .acct .account button{width:100%;justify-content:center;padding:12px}
 .acct:has(.account:empty){display:none}
+/* Testversie: startscherm */
+.testbanner{margin:0;padding:6px 12px;border-radius:999px;background:var(--ball);color:#14302c;font-size:.8rem;font-weight:600;text-align:center}
+h1 .home{color:inherit;text-decoration:none}
+.panel.start{border:0;background:transparent;padding:0}
+.panel.start .acct{order:-1;border-top:0;padding-top:0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+.panel.start .startintro{order:-2}
+.startintro p{margin:0;font-size:1.05rem}
+.panel.start #newGameBtn{padding:16px;font-size:1.1rem}
+.panel.start .gform{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+/* Wisselende duo's */
+.shead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.shead .section{margin:0}
+.duopick{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.duopick legend{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px;padding:0}
+.drow{display:grid;grid-template-columns:3.6em minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+.drow span{font-weight:600}
+.drow select,.duoform select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;min-width:0}
+.duoform{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+#ngPlayers label{position:relative}
+.board[data-mode=duo] .who{font-size:1.05rem}
+.board .emptyrow{color:var(--muted);text-align:left;padding:14px}
+/* Testversie: profiel, menu, spellen */
+.menulinks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.menulinks a,.btn{display:flex;align-items:center;justify-content:center;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);text-decoration:none;font-weight:600}
+.btn.primary{background:var(--court);border-color:var(--court);color:#fff}
+.btn.big{padding:16px;font-size:1.1rem}
+.btn:focus-visible,.menulinks a:focus-visible{outline:3px solid var(--court);outline-offset:2px}
+.profile{display:flex;flex-direction:column;gap:14px}
+.phello{display:flex;align-items:center;gap:14px}
+.avatar{flex:none;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--court);color:#fff;font-family:var(--display);font-weight:800;font-size:1.8rem}
+.eyebrow{margin:0 0 2px;font-size:.8rem;color:var(--muted);font-weight:600}
+.lead{margin:0;font-size:1.05rem}
+.kpis.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (min-width:480px){.kpis.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.acct{display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+.acct .account{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.acct .account button{width:100%;justify-content:center;padding:12px}
+.acct h3{font-family:var(--display);font-weight:800;text-transform:uppercase;letter-spacing:.03em;margin:0;color:var(--court);font-size:1.15rem}
+.gform.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+.gamename{margin:-6px 0 0;font-family:var(--display);font-weight:600;font-size:1.2rem;text-transform:uppercase;letter-spacing:.03em;color:var(--muted)}
+.claim{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--ball);background:color-mix(in srgb,var(--ball) 18%,var(--surface))}
+.claimrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.claim select{font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);min-width:0}
+.claim button{padding:10px 14px;font-weight:600}
+.name .me{display:inline-block;vertical-align:middle;font-family:var(--body);font-size:.7rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;padding:2px 8px;border-radius:999px;background:var(--ball);color:#14302c}
+.drow.two{grid-template-columns:3.6em minmax(0,1fr)}
+#rnDuos,#ngDuos{display:flex;flex-direction:column;gap:8px}
+.gform select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;min-width:0}
+.gform.card h3{font-family:var(--display);font-weight:800;text-transform:uppercase;letter-spacing:.03em;margin:0;color:var(--court);font-size:1.15rem}
+/* Testversie: taal, prullenbak, niet opgeslagen, duo-keuze op kaart */
+.hbtns{display:flex;gap:8px;align-items:center}
+.langbtn{width:44px;height:44px;border-radius:12px;background:var(--surface);font-weight:600;font-size:.9rem;letter-spacing:.04em}
+.prow{display:flex;flex-direction:column;gap:4px;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);min-width:0}
+.inrow{display:flex;gap:6px;align-items:stretch;min-width:0}
+.inrow input{flex:1;min-width:0;font:inherit;font-size:1.05rem;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);text-transform:none;letter-spacing:0}
+.trash{flex:none;width:44px;display:grid;place-items:center;border-radius:8px;color:#c0392b;border-color:color-mix(in srgb,#c0392b 40%,var(--line))}
+.unsaved{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid #c98a1b;background:color-mix(in srgb,#f0b43c 18%,var(--surface));font-weight:600}
+.unsaved button{padding:12px;font-weight:600}
+.badge.warn{border-color:#c98a1b;color:#a86d0c}
+.hint.warn{color:#a86d0c;font-weight:600}
+.tpick{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.tpickwrap{position:relative;border:1px dashed var(--court);border-radius:10px;padding:6px 4px}
+.tpickwrap:focus-within{outline:3px solid var(--court);outline-offset:2px}
+.tpickwrap .caret{color:var(--court);font-size:.9em}
+.duosel{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .badge.warn,:root:not([data-theme="light"]) .hint.warn{color:#f0b43c}}
+:root[data-theme="dark"] .badge.warn,:root[data-theme="dark"] .hint.warn{color:#f0b43c}
+.kpis.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpis.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.kpi[hidden]{display:none}

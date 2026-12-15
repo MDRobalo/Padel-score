@@ -1,67 +1,117 @@
 // Padel Games Teller
-// Meerdere spellen, elk met eigen spelers en teams. Zonder inloggen staat alles op dit apparaat
-// (localStorage). Met Google-login (Firebase, zie firebase-config.js) kun je een spel online zetten
-// en delen, zodat iedereen met de link live meescoort.
+// Pagina's: Start/profiel (#start), Mijn spellen (#spellen) en per spel Stand, Sessies en Ranglijst.
+// Een spel heeft een groep spelers en vaste duo's (bij 6 spelers 3 duo's). Per sessie kies je op de
+// Stand welke twee duo's tegen elkaar spelen. Opslaan gebeurt alleen online, na inloggen met Google
+// (Firebase). Zonder inloggen kun je een tijdelijk spel spelen dat niet bewaard wordt.
+// Alle teksten staan in i18n.js (Nederlands en Engels).
 
 (() => {
 "use strict";
 
+// ---------- Taal ----------
+const DICT = window.PADEL_I18N || { nl: {} };
+let lang = "nl";
+try { const l = localStorage.getItem("padel-lang"); if (l && DICT[l]) lang = l; else if (!/^nl/i.test(navigator.language || "nl")) lang = "en"; } catch (e) {}
+const t = (key, vars) => {
+  let s = (DICT[lang] && DICT[lang][key]) ?? DICT.nl[key] ?? key;
+  if (vars) Object.entries(vars).forEach(([k, v]) => { s = s.split("{" + k + "}").join(String(v)); });
+  return s;
+};
+const nn = (n, one, many) => t(n === 1 ? one : many, { n });
+const locale = () => (lang === "en" ? "en-GB" : "nl-NL");
+function applyStatic() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  document.querySelectorAll("[data-i18n-aria]").forEach(el => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
+  armLabels();
+}
+
 // ---------- Hulpjes ----------
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; const r = crypto.getRandomValues(new Uint8Array(n)); r.forEach(x => s += a[x % a.length]); return s; };
+const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(n)).forEach(x => s += a[x % a.length]); return s; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const LKEY = "padel-games-v2";
-const OLD = { live: "padel-scores-v1", sessions: "padel-sessions-v1", adjust: "padel-adjust-v1" };
+const MAX_PLAYERS = 12;
+const TRASH = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-function arm(btn, label, armedLabel, action) {
-  let armed = false, t = null;
-  btn.textContent = label;
+// Knop die twee tikken vraagt
+const armed = new Map();
+function arm(btn, labelKey, armedKey, action) {
+  const st = { on: false, t: null, labelKey }; armed.set(btn, st);
+  btn.textContent = t(labelKey);
   btn.onclick = () => {
-    if (!armed) { armed = true; btn.textContent = armedLabel; t = setTimeout(() => { armed = false; btn.textContent = label; }, 4000); return; }
-    clearTimeout(t); armed = false; btn.textContent = label; action();
+    if (!st.on) { st.on = true; btn.textContent = t(armedKey); st.t = setTimeout(() => { st.on = false; btn.textContent = t(labelKey); }, 4000); return; }
+    clearTimeout(st.t); st.on = false; btn.textContent = t(labelKey); action();
   };
 }
+function armLabels() { armed.forEach((st, btn) => { if (!st.on) btn.textContent = t(st.labelKey); }); }
 
 // ---------- Spel-model ----------
-// spel = { id, name, cloud, owner, members[], players:[{id,name}], teams:[{members:[pid,pid]}],
-//          live:{scores:{pid:n}, teamScores:[a,b], history:[], locked}, sessions:[{id,date,scores,teamScores,locked}],
-//          adjust:{players:{pid:n}, teams:[a,b]}, created, updated }
-function makeGame(name, names, partnerIdx, cloud) {
+// spel = { id, name, cloud, owner, ownerName, members[],
+//          players:[{id,name,uid?}], teams:[{members:[pid,pid]}...]  (alle vaste duo's),
+//          live:{duos:[{members},{members}], scores:{pid:n}, teamScores:[a,b], history:[], locked},
+//          sessions:[{id,date,duos,scores,teamScores,locked}], adjust:{players:{pid:n}}, created, updated }
+function makeGame(name, names, duoIdx, meIdx) {
   const players = names.map((n, i) => ({ id: "p" + (i + 1), name: n.trim() }));
-  const a = ["p1", players[partnerIdx].id];
-  const b = players.map(p => p.id).filter(id => !a.includes(id));
+  if (meIdx != null && players[meIdx] && cloud.user) players[meIdx].uid = cloud.user.uid;
+  const teams = duoIdx.map(pair => ({ members: pair.map(i => players[i].id) }));
   return {
-    id: rid(), name: (name || "").trim() || "Padel", cloud: !!cloud, owner: null, members: [],
-    players, teams: [{ members: a }, { members: b }],
-    live: { scores: Object.fromEntries(players.map(p => [p.id, 0])), teamScores: [0, 0], history: [], locked: false },
-    sessions: [], adjust: { players: {}, teams: [0, 0] }, created: Date.now(), updated: Date.now(),
+    id: rid(), name: (name || "").trim() || t("default.game"), cloud: false, owner: null, members: [],
+    players, teams,
+    live: { duos: clone(teams.slice(0, 2)), scores: Object.fromEntries(players.map(p => [p.id, 0])), teamScores: [0, 0], history: [], locked: false },
+    sessions: [], adjust: { players: {} }, created: Date.now(), updated: Date.now(),
   };
 }
+const pairOk = (d, ids) => d && Array.isArray(d.members) && d.members.length === 2 && d.members.every(id => ids.has(id)) && d.members[0] !== d.members[1];
 function normalize(g) {
   g.players = Array.isArray(g.players) ? g.players : [];
-  g.teams = Array.isArray(g.teams) && g.teams.length === 2 ? g.teams : [{ members: [] }, { members: [] }];
+  const ids = new Set(g.players.map(p => p.id));
+  const distinct = list => new Set(list.flatMap(x => x.members)).size === list.length * 2;
+  const twoOk = d => Array.isArray(d) && d.length === 2 && d.every(x => pairOk(x, ids)) && distinct(d);
+  if (!(Array.isArray(g.teams) && g.teams.length >= 2 && g.teams.every(x => pairOk(x, ids)) && distinct(g.teams))) {
+    const ps = g.players.map(p => p.id), tm = [];
+    for (let i = 0; i + 1 < ps.length; i += 2) tm.push({ members: [ps[i], ps[i + 1]] });
+    g.teams = tm.length >= 2 ? tm : [{ members: [] }, { members: [] }];
+  }
   g.live = g.live || {};
+  if (!twoOk(g.live.duos)) g.live.duos = clone(g.teams.slice(0, 2));
   g.live.scores = g.live.scores || {};
   g.players.forEach(p => { g.live.scores[p.id] = Number(g.live.scores[p.id]) || 0; });
   g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
   g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
   g.live.locked = !!g.live.locked;
   g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
-  g.sessions.forEach(s => { if (!s.id) s.id = rid(10); });
+  g.sessions.forEach(s => { if (!s.id) s.id = rid(10); if (!twoOk(s.duos)) s.duos = clone(g.teams.slice(0, 2)); });
   g.adjust = g.adjust || {}; g.adjust.players = g.adjust.players || {};
-  g.adjust.teams = [0, 1].map(i => Number((g.adjust.teams || [])[i]) || 0);
   g.members = Array.isArray(g.members) ? g.members : [];
   return g;
 }
-const pname = (g, pid) => (g.players.find(p => p.id === pid) || {}).name || "?";
-const tname = (g, i) => g.teams[i].members.map(pid => pname(g, pid)).join(" & ");
+const pname = (g, pid) => (g.players.find(p => p.id === pid) || {}).name || t("player.unknown");
+const duoName = (g, d) => d.members.map(pid => pname(g, pid)).join(" & ");
+const tname = (g, i) => duoName(g, g.live.duos[i]);
+const sname = (g, s, i) => duoName(g, s.duos[i]);
+const playing = g => g.live.duos.flatMap(d => d.members);
+const duoKey = d => [...d.members].sort().join("+");
+const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
+const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0));
+// Gespeelde games in een sessie: een duo-game is 1 game. Elke game levert in dubbelspel 2 spelerspunten op,
+// dus bij oudere sessies (zonder duo-telling) is het de helft van alle spelerspunten. Het hoogste van de twee telt.
+function gamesPlayed(s) {
+  const duoGames = (Number(s.teamScores[0]) || 0) + (Number(s.teamScores[1]) || 0);
+  const pts = s.duos.flatMap(d => d.members).reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
+  return Math.max(duoGames, Math.ceil(pts / 2));
+}
+function matchResult(s) {
+  const a = Number(s.teamScores[0]) || 0, b = Number(s.teamScores[1]) || 0;
+  return a > b ? 0 : b > a ? 1 : -1;
+}
 
 // Oude gegevens (versie met vaste namen) omzetten naar een spel
 const OLD_NAMES = ["Elmer", "Johan", "John", "Michel"];
 function fromV1(live, sessions, adjust) {
-  const g = makeGame("Padel", OLD_NAMES, 1, false);
-  g.teams = [{ members: ["p2", "p1"] }, { members: ["p4", "p3"] }]; // Johan & Elmer, Michel & John
+  const g = makeGame("Padel", OLD_NAMES, [[1, 0], [3, 2]], null);
   const map = n => "p" + (OLD_NAMES.indexOf(n) + 1);
   const conv = sc => Object.fromEntries(OLD_NAMES.map(n => [map(n), Number((sc || {})[n]) || 0]));
   if (live) {
@@ -70,73 +120,29 @@ function fromV1(live, sessions, adjust) {
     g.live.history = (live.history || []).map(h => String(h).startsWith("team:") ? h : (OLD_NAMES.includes(h) ? map(h) : null)).filter(Boolean);
     g.live.locked = !!(live.liveLocked ?? live.locked);
   }
-  g.sessions = (sessions || []).filter(s => s && s.scores).map(s => ({ id: rid(10), date: s.date, scores: conv(s.scores), teamScores: (s.teamScores || [0, 0]).map(Number), locked: !!s.locked }));
+  g.sessions = (sessions || []).filter(s => s && s.scores).map(s => ({ id: rid(10), date: s.date, duos: clone(g.teams), scores: conv(s.scores), teamScores: (s.teamScores || [0, 0]).map(Number), locked: !!s.locked }));
   const adj = adjust || {};
   OLD_NAMES.forEach(n => { if (adj["p" + n]) g.adjust.players[map(n)] = Number(adj["p" + n]) || 0; });
-  g.adjust.teams = [Number(adj.t0) || 0, Number(adj.t1) || 0];
   return normalize(g);
 }
 
-// ---------- Opslag op dit apparaat ----------
+// ---------- Spellen in het geheugen ----------
+// store.games: online spellen (en oude spellen van eerdere testversies die nog opgeslagen moeten worden).
+// temp: een spel zonder inloggen; staat alleen in het geheugen en verdwijnt bij herladen.
 let store = { currentId: null, games: {} };
+let temp = null;
 function loadLocal() {
   try { const s = JSON.parse(localStorage.getItem(LKEY) || "null"); if (s && s.games) store = s; } catch (e) {}
   Object.values(store.games).forEach(normalize);
-  if (!Object.keys(store.games).length) {
-    // eerste keer met deze versie: oude gegevens meenemen als die er zijn
-    try {
-      const live = JSON.parse(localStorage.getItem(OLD.live) || "null");
-      const sessions = JSON.parse(localStorage.getItem(OLD.sessions) || "null");
-      const adjust = JSON.parse(localStorage.getItem(OLD.adjust) || "null");
-      if (live || (sessions && sessions.length)) {
-        const g = fromV1(live, sessions, adjust);
-        store.games[g.id] = g; store.currentId = g.id; saveLocal();
-      }
-    } catch (e) {}
-  }
 }
-// Hoofdcompetitie: vaste id, standaardgegevens uit seed.js
-const MAIN_ID = "PadelGamesMain01";
-function seedMain() {
-  const S = window.PADEL_SEED;
-  if (!S || store.games[MAIN_ID] || store.mainSeeded) return;
-  // Al eerder geïmporteerd? Dan dat spel als hoofdcompetitie gebruiken.
-  const seedIds = new Set(S.sessions.map(x => x.id));
-  const dup = Object.values(store.games).find(x => !x.cloud && x.sessions.some(y => seedIds.has(y.id)));
-  let g;
-  if (dup) { g = dup; delete store.games[dup.id]; if (store.currentId === dup.id) store.currentId = MAIN_ID; }
-  else g = normalize(clone(S));
-  g.id = MAIN_ID; g.cloud = false; g.members = []; g.owner = null; g.name = g.name === "Padel" ? S.name : g.name;
-  g.updated = Date.now();
-  store.games[MAIN_ID] = g;
-  if (!store.currentId) store.currentId = MAIN_ID;
-  store.mainSeeded = true; saveLocal();
-}
-// Bij inloggen: hoofdcompetitie online zetten, of meedoen als hij al online staat
-async function ensureMainOnline() {
-  try {
-    const ref = gref(MAIN_ID);
-    let snap = await ref.get();
-    if (!snap.exists) {
-      const loc = store.games[MAIN_ID] || normalize({ ...clone(window.PADEL_SEED), id: MAIN_ID });
-      await putOnline(loc);
-      snap = await ref.get();
-    } else if (!(snap.data().members || []).includes(cloud.user.uid)) {
-      await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
-      snap = await ref.get();
-    }
-    store.games[MAIN_ID] = normalize({ ...snap.data(), id: MAIN_ID, cloud: true });
-    if (!store.currentId || !store.games[store.currentId]) store.currentId = MAIN_ID;
-    saveLocal(); watchCurrent(); render();
-  } catch (e) { notice("De hoofdcompetitie kon niet online gezet worden: " + e.message); }
-}
-function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify(store)); } catch (e) {} }
-const current = () => store.games[store.currentId] || null;
+function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify({ currentId: temp && store.currentId === temp.id ? null : store.currentId, games: store.games })); } catch (e) {} }
+const allGames = () => [...Object.values(store.games), ...(temp ? [temp] : [])];
+const current = () => (temp && store.currentId === temp.id ? temp : store.games[store.currentId]) || null;
 
-// ---------- Firebase (optioneel) ----------
-const cloud = { on: false, auth: null, db: null, user: null, unsubGame: null, unsubList: null, pendingJoin: null };
+// ---------- Firebase ----------
+const cloud = { on: false, loading: false, auth: null, db: null, user: null, unsubGame: null, unsubList: null, pendingJoin: null };
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
-function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("laden mislukt: " + src)); document.head.appendChild(s); }); }
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load " + src)); document.head.appendChild(s); }); }
 async function initCloud() {
   const cfg = window.PADEL_FIREBASE;
   if (!cfg || !cfg.apiKey) { renderAccount(); return; }
@@ -149,11 +155,11 @@ async function initCloud() {
     cloud.auth = firebase.auth();
     cloud.db = firebase.firestore();
     cloud.on = true; cloud.loading = false;
-    cloud.auth.getRedirectResult().catch(e => notice("Inloggen mislukt: " + e.message));
+    cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: e.message })));
     cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
   } catch (e) {
     cloud.loading = false;
-    notice("Online functies zijn nu niet bereikbaar. Je kunt gewoon op dit apparaat verder.");
+    notice(t("cloud.down"));
   }
   renderAccount();
 }
@@ -162,28 +168,53 @@ async function login() {
   try { await cloud.auth.signInWithPopup(p); }
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
-    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") notice("Inloggen mislukt: " + e.message);
+    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") notice(t("login.fail", { msg: e.message }));
   }
 }
 function logout() { cloud.auth.signOut(); }
 const gref = id => cloud.db.collection("games").doc(id);
 
-function onAuth() {
+async function onAuth() {
   renderAccount();
   if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
-  if (cloud.user) {
-    notice("");
-    // online spellen waar ik aan meedoe in de lijst houden
-    cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
-      .onSnapshot(qs => {
-        qs.docs.forEach(d => { if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true }); });
-        saveLocal(); renderGames();
-      }, e => console.warn(e));
-    if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
-    ensureMainOnline();
+  if (!cloud.user) {
+    // na uitloggen: online spellen niet meer op dit apparaat tonen
+    Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
+    if (!current()) store.currentId = null;
+    saveLocal(); watchCurrent(); render();
+    return;
   }
-  watchCurrent();
-  render();
+  notice("");
+  cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
+    .onSnapshot(qs => {
+      qs.docs.forEach(d => { if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true }); });
+      saveLocal(); render();
+    }, e => console.warn(e));
+  await uploadPending();
+  if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
+  watchCurrent(); render();
+}
+// Na inloggen: tijdelijke en nog niet opgeslagen spellen online zetten
+async function uploadPending() {
+  const pending = allGames().filter(g => !g.cloud);
+  const done = [];
+  for (const g of pending) {
+    try {
+      // staat dit spel al online (bijv. de oude hoofdcompetitie)? Dan wint de online versie en uploaden we niets.
+      const snap = await gref(g.id).get();
+      if (snap.exists) {
+        if (!(snap.data().members || []).includes(cloud.user.uid)) await gref(g.id).update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
+        store.games[g.id] = normalize({ ...(await gref(g.id).get()).data(), id: g.id, cloud: true });
+        if (temp && temp.id === g.id) temp = null;
+        continue;
+      }
+      await putOnline(g);
+      if (temp && temp.id === g.id) temp = null;
+      done.push(`"${g.name}"`);
+    } catch (e) { notice(t("upload.fail", { name: g.name, msg: e.message })); }
+  }
+  saveLocal();
+  if (done.length) notice(t("upload.done", { names: done.join(", ") }));
 }
 function watchCurrent() {
   if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
@@ -191,23 +222,23 @@ function watchCurrent() {
   if (!g || !g.cloud || !cloud.on || !cloud.user) return;
   const id = g.id;
   cloud.unsubGame = gref(id).onSnapshot(snap => {
-    if (!snap.exists) { notice("Dit online spel bestaat niet meer."); return; }
+    if (!snap.exists) { notice(t("cloud.gone")); return; }
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     saveLocal(); render();
-  }, e => notice("Kan het online spel niet lezen: " + e.message));
+  }, e => notice(t("cloud.readFail", { msg: e.message })));
 }
 async function joinGame(id) {
-  if (!cloud.on) { notice("Online spellen zijn op deze website nog niet ingesteld."); return; }
-  if (!cloud.user) { cloud.pendingJoin = id; needLogin("Log in met Google om dit gedeelde spel te openen."); return; }
+  if (!cloud.on) { notice(t("cloud.off")); return; }
+  if (!cloud.user) { cloud.pendingJoin = id; needLogin("login.toOpen"); return; }
   try {
     const ref = gref(id);
     const snap = await ref.get();
-    if (!snap.exists) { notice("Dit gedeelde spel bestaat niet (meer)."); return; }
+    if (!snap.exists) { notice(t("join.gone")); return; }
     if (!(snap.data().members || []).includes(cloud.user.uid)) await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     openGame(id);
-    notice("Je doet nu mee met " + store.games[id].name + ".");
-  } catch (e) { notice("Meedoen lukte niet: " + e.message); }
+    notice(t("join.done", { name: store.games[id].name }));
+  } catch (e) { notice(t("join.fail", { msg: e.message })); }
 }
 async function putOnline(g) {
   const data = clone(g); delete data.cloud; delete data.id;
@@ -216,104 +247,255 @@ async function putOnline(g) {
   store.games[g.id] = normalize({ ...data, id: g.id, cloud: true });
 }
 
-// Elke wijziging loopt via mutate: lokaal direct, online via een transactie op de nieuwste versie
+// Elke wijziging loopt via mutate: online via een transactie op de nieuwste versie, anders in het geheugen
 function mutate(fn) {
   const g = current(); if (!g) return;
   if (g.cloud) {
-    if (!cloud.on || !cloud.user) { needLogin("Log in met Google om dit online spel te wijzigen."); return; }
+    if (!cloud.on || !cloud.user) { needLogin("login.toEdit"); return; }
     fn(g); render();
     const ref = gref(g.id);
-    cloud.db.runTransaction(async t => {
-      const s = await t.get(ref);
-      if (!s.exists) throw new Error("spel niet gevonden");
+    cloud.db.runTransaction(async tr => {
+      const s = await tr.get(ref);
+      if (!s.exists) throw new Error("not found");
       const d = normalize({ ...s.data(), id: g.id }); fn(d); d.updated = Date.now();
-      const out = clone(d); delete out.cloud; delete out.id; t.set(ref, out);
-    }).catch(e => notice("Opslaan mislukt: " + e.message));
+      const out = clone(d); delete out.cloud; delete out.id; tr.set(ref, out);
+    }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
   } else {
-    fn(g); g.updated = Date.now(); saveLocal(); render();
+    fn(g); g.updated = Date.now(); if (g !== temp) saveLocal(); render();
   }
 }
 
-// ---------- Weergave ----------
-function needLogin(msg) {
-  notice(msg + " De knop Inloggen met Google staat in het menu.");
-  $("gamesPanel").hidden = false; syncMenu(); renderGames();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+// ---------- Navigatie ----------
+const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
+const ALL_VIEWS = ["start", "spellen", ...Object.keys(GAME_VIEWS)];
+function currentView() {
+  let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
+  if (!ALL_VIEWS.includes(h)) return "start";
+  if (GAME_VIEWS[h] && !current()) return "spellen";
+  return h;
 }
-function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+const go = v => { if (location.hash !== "#" + v) location.hash = "#" + v; else route(); };
+let menuOpen = false;
+function setMenu(open) { menuOpen = !!open; route(); if (menuOpen) window.scrollTo({ top: 0, behavior: "smooth" }); }
+function route() {
+  const v = currentView(), g = current(), inGame = !!GAME_VIEWS[v];
+  $("viewStart").hidden = v !== "start";
+  $("viewGames").hidden = v !== "spellen";
+  Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
+  $("tabs").hidden = !inGame;
+  document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  $("transfer").hidden = v !== "stand";
+  $("menuPanel").hidden = !menuOpen;
+  $("thisGame").hidden = !(inGame && g);
+  $("openMenu").setAttribute("aria-expanded", String(menuOpen));
+}
+window.addEventListener("hashchange", () => { menuOpen = false; render(); window.scrollTo({ top: 0 }); });
+$("openMenu").onclick = () => setMenu(!menuOpen);
+// de titel gaat altijd naar de startpagina
+document.querySelector("h1 .home").addEventListener("click", e => {
+  e.preventDefault(); menuOpen = false; notice("");
+  if (location.hash !== "#start") location.hash = "#start"; else render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+$("closeMenu").onclick = () => setMenu(false);
+document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; }));
+$("langBtn").onclick = () => {
+  lang = lang === "nl" ? "en" : "nl";
+  try { localStorage.setItem("padel-lang", lang); } catch (e) {}
+  notice(""); applyStatic(); renderAccount(); ngRelabel(); rnRelabel(); if (!$("newGame").hidden) ngRefresh(); render();
+};
 
+// ---------- Meldingen en account ----------
+function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+function needLogin(whatKey) {
+  notice(t("login.need", { what: t(whatKey) }));
+  go("start"); window.scrollTo({ top: 0, behavior: "smooth" });
+}
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
 function renderAccount() {
   const a = $("account");
-  if (cloud.loading) {
-    a.innerHTML = `<span>Log in om spellen online te delen en samen live te scoren.</span><button type="button" class="google big" disabled>${GOOGLE_G}Inloggen met Google</button>`;
-    return;
-  }
+  $("acctBox").hidden = !cloud.on && !cloud.loading;
+  if (cloud.loading) { a.innerHTML = `<button type="button" class="google big" disabled>${GOOGLE_G}${esc(t("login"))}</button>`; return; }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
-    a.innerHTML = `<span class="who"><span>Ingelogd met Google als <b></b></span></span><button type="button" id="logoutBtn">Uitloggen</button>`;
-    a.querySelector("b").textContent = cloud.user.displayName || cloud.user.email || "Google-account";
+    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>`;
+    a.querySelector("b").textContent = cloud.user.email || cloud.user.displayName || "Google";
     $("logoutBtn").onclick = logout;
   } else {
-    a.innerHTML = `<span>Log in om spellen online te delen en samen live te scoren.</span><button type="button" class="google big" id="loginBtn">${GOOGLE_G}Inloggen met Google</button>`;
+    a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`;
     $("loginBtn").onclick = login;
   }
 }
 
-function syncMenu() { $("openGames").setAttribute("aria-expanded", String(!$("gamesPanel").hidden)); }
+// ---------- Start / profiel ----------
+function myStats() {
+  // zelfde telling als de spelers-ranglijst: alle punten van een sessie = gespeelde games,
+  // eigen punten = gewonnen, de rest = verloren
+  const s0 = { p: 0, gp: 0, w: 0, l: 0, total: 0, linked: 0 };
+  allGames().forEach(g => {
+    s0.total++;
+    const me = myPid(g); if (!me) return;
+    s0.linked++;
+    g.sessions.forEach(s => {
+      if (!s.duos.some(d => d.members.includes(me))) return;
+      const own = Number(s.scores[me]) || 0;
+      s0.p++; s0.gp += Math.max(gamesPlayed(s), own); s0.w += own;
+    });
+  });
+  s0.l = Math.max(0, s0.gp - s0.w);
+  return s0;
+}
+function renderStart() {
+  const u = cloud.user;
+  $("profileIn").hidden = !u; $("profileOut").hidden = !!u;
+  $("tryBox").hidden = !!u;
+  if (!u) return;
+  const name = u.displayName || (u.email || "").split("@")[0] || "";
+  $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
+  $("profAvatar").textContent = name.trim().charAt(0).toUpperCase();
+  const s = myStats();
+  $("myKpis").innerHTML = [[s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
+    .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
+  $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim")
+    : t("note.stats", { games: nn(s.linked, "n.spel", "n.spellen") });
+}
+$("tryBtn").onclick = () => showNewGame();
+
+// ---------- Mijn spellen ----------
 function renderGames() {
-  syncMenu();
   const g = current();
-  const list = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  const el = $("gameList");
-  el.innerHTML = list.length ? list.map(x => `<button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
-      <span class="gn">${esc(x.name)}</span><span class="gcount"><b>${x.sessions.length}</b> ${x.sessions.length === 1 ? "sessie" : "sessies"}</span>
-      <span class="gp">${esc(tname(x, 0))} tegen ${esc(tname(x, 1))}</span><span class="badge${x.cloud ? " on" : ""}">${x.cloud ? "Online" : "Dit apparaat"}</span></button>`).join("")
-    : `<p class="hint">Nog geen spellen. Start een nieuw spel met je eigen namen.</p>`;
-  el.querySelectorAll(".gitem").forEach(b => b.onclick = () => { openGame(b.dataset.id); $("gamesPanel").hidden = true; syncMenu(); });
-
-  const canCloud = cloud.on && !!cloud.user;
-  $("ngCloud").disabled = !canCloud; if (!canCloud) $("ngCloud").checked = false;
-  $("ngCloudRow").classList.toggle("off", !canCloud);
-  $("ngCloudRow").hidden = !cloud.on;
-
-  $("thisGame").hidden = !g;
-  if (!g) return;
-  $("shareBtn").hidden = !g.cloud;
-  $("goOnline").hidden = g.cloud || !cloud.on;
-  $("goOnline").disabled = !canCloud;
-  // alleen wie het spel heeft gemaakt kan het verwijderen
-  const own = !g.cloud || (!!cloud.user && g.owner === cloud.user.uid);
-  $("deleteGame").hidden = !own;
-  const maker = g.ownerName ? g.ownerName : "degene die het heeft gemaakt";
-  $("shareInfo").textContent = g.cloud
-    ? "Dit spel staat online. Iedereen die de deellink opent en inlogt met Google kan meescoren. " + (own ? "Jij hebt dit spel gemaakt, dus alleen jij kunt het verwijderen." : "Alleen " + maker + " kan dit spel verwijderen.")
-    : (cloud.on ? (canCloud ? "Dit spel staat alleen op dit apparaat. Zet het online om het te delen." : "Dit spel staat alleen op dit apparaat. Log in met Google om het online te zetten.") : "Dit spel staat alleen op dit apparaat.");
+  const list = allGames().sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  $("gamesTitle").textContent = t(cloud.user ? "games.title" : "games.titleOut");
+  const badge = x => x.cloud ? (cloud.user && x.owner === cloud.user.uid ? t("badge.mine") : t("badge.shared")) : t("badge.unsaved");
+  $("gameList").innerHTML = list.length ? list.map(x => `<button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
+      <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
+      <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>`).join("")
+    : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
+  $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
+  $("ngMeRow").hidden = !cloud.user;
+  $("ngSaveInfo").textContent = cloud.user ? t("ng.savedOnline") : t("ng.loginWarn");
+  $("ngSaveInfo").classList.toggle("warn", !cloud.user);
+  $("ngSubmit").textContent = t(cloud.user ? "ng.start" : "ng.startUnsaved");
+}
+function openGame(id) {
+  if (!(store.games[id] || (temp && temp.id === id))) return;
+  store.currentId = id; saveLocal(); menuOpen = false;
+  watchCurrent(); go("stand"); render();
 }
 
-// ---------- Pagina's ----------
-const VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const VIEW_ALIAS = { wedstrijden: "sessies" };
-function currentView() { let h = location.hash.slice(1); h = VIEW_ALIAS[h] || h; return VIEWS[h] ? h : "stand"; }
-function route() {
-  const v = currentView(), g = current();
-  Object.entries(VIEWS).forEach(([k, id]) => { $(id).hidden = !g || k !== v; });
-  document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  $("transfer").hidden = v !== "stand";
+// Rij met naamveld en eventueel een prullenbak
+function playerRow(container, { label, value = "", pid = "", trash = false, onInput, onTrash }) {
+  const l = document.createElement("label");
+  l.className = "prow";
+  l.innerHTML = `<span class="lt"></span><span class="inrow"><input type="text" maxlength="24" autocomplete="off" data-pid="${esc(pid)}">${trash ? `<button type="button" class="trash">${TRASH}</button>` : ""}</span>`;
+  l.querySelector(".lt").textContent = label;
+  const inp = l.querySelector("input"); inp.value = value;
+  ["input", "change"].forEach(ev => inp.addEventListener(ev, onInput));
+  const tb = l.querySelector(".trash");
+  if (tb) { tb.setAttribute("aria-label", t("trash", { name: value || label })); tb.onclick = e => { e.preventDefault(); l.remove(); onTrash(); }; }
+  container.appendChild(l);
+  return inp;
 }
-window.addEventListener("hashchange", () => { route(); window.scrollTo({ top: 0 }); });
+// Duo-rijen: twee keuzelijsten per duo, opties = spelers
+function duoRows(container, opts, nDuos, want) {
+  const prev = [...container.querySelectorAll("select")].map(s => s.value);
+  const vals = want || prev;
+  let html = "";
+  for (let i = 0; i < nDuos; i++) html += `<div class="drow"><span>${esc(t("duo", { n: i + 1 }))}</span><select aria-label="${esc(t("duo.p1", { n: i + 1 }))}"></select><select aria-label="${esc(t("duo.p2", { n: i + 1 }))}"></select></div>`;
+  container.innerHTML = html;
+  const used = new Set();
+  [...container.querySelectorAll("select")].forEach((sel, k) => {
+    sel.innerHTML = opts.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+    let v = vals[k] != null && opts.some(o => String(o.value) === String(vals[k])) && !used.has(String(vals[k])) ? String(vals[k]) : null;
+    if (v == null) { const free = opts.find(o => !used.has(String(o.value))); v = free ? String(free.value) : String(opts[0] ? opts[0].value : ""); }
+    sel.value = v; used.add(v);
+  });
+}
+const readDuos = container => { const v = [...container.querySelectorAll("select")].map(s => s.value); const out = []; for (let i = 0; i + 1 < v.length; i += 2) out.push([v[i], v[i + 1]]); return out; };
 
+// Nieuw spel
+const ngInputs = () => [...$("ngPlayers").querySelectorAll("input")];
+function ngRelabel() {
+  [...$("ngPlayers").querySelectorAll(".prow")].forEach((l, i) => {
+    l.querySelector(".lt").textContent = t("ng.player", { n: i + 1 });
+    const inp = l.querySelector("input"); inp.id = "ngP" + (i + 1);
+    const tb = l.querySelector(".trash"); if (tb) tb.setAttribute("aria-label", t("trash", { name: inp.value || t("ng.player", { n: i + 1 }) }));
+  });
+}
+function ngAddInput(focus) {
+  const n = ngInputs().length; if (n >= MAX_PLAYERS) { $("ngMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
+  // de eerste vier spelers zijn nodig, daarna kun je een toegevoegde speler weer weghalen
+  const inp = playerRow($("ngPlayers"), { label: t("ng.player", { n: n + 1 }), trash: n >= 4, onInput: () => ngRefresh(), onTrash: () => { ngRelabel(); ngRefresh(); } });
+  ngRelabel(); ngRefresh(); if (focus) inp.focus();
+}
+function ngRefresh(reset) {
+  const inputs = ngInputs();
+  const opts = inputs.map((x, i) => ({ value: i, label: x.value.trim() || t("ng.player", { n: i + 1 }) }));
+  const nDuos = Math.floor(inputs.length / 2);
+  duoRows($("ngDuos"), opts, nDuos, reset ? opts.map(o => o.value) : null);
+  $("ngDuos").querySelectorAll("select").forEach(s => s.onchange = () => ngRefresh());
+  const picks = readDuos($("ngDuos")).flat().map(Number);
+  const left = opts.filter(o => !picks.includes(o.value));
+  $("ngTeams").textContent = t("ng.info", { duos: nn(nDuos, "n.duo", "n.duos") }) + (left.length ? " " + t("ng.left", { names: left.map(o => o.label).join(", ") }) : "");
+  const me = $("ngMe"), was = me.value;
+  me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
+  me.value = opts.some(o => String(o.value) === was) ? was : "0";
+}
+function showNewGame() {
+  go("spellen");
+  const fresh = !ngInputs().length;
+  if (fresh) for (let i = 0; i < 4; i++) ngAddInput(false);
+  $("newGame").hidden = false; $("ngMsg").textContent = ""; ngRefresh(fresh);
+  setTimeout(() => $("newGame").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+}
+$("ngAddPlayer").onclick = () => ngAddInput(true);
+$("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
+$("ngCancel").onclick = () => { $("newGame").hidden = true; };
+$("newGame").addEventListener("submit", async e => {
+  e.preventDefault();
+  const raw = ngInputs().map(x => x.value.trim());
+  const duos = readDuos($("ngDuos")).map(p => p.map(Number));
+  const picks = duos.flat();
+  if (duos.length < 2) { $("ngMsg").textContent = t("err.minPlayers"); return; }
+  if (picks.some(i => !raw[i])) { $("ngMsg").textContent = t("err.names"); return; }
+  if (new Set(picks).size < picks.length) { $("ngMsg").textContent = t("err.oneDuo"); return; }
+  const keep = raw.map((n, i) => ({ n, i })).filter(x => x.n);
+  if (new Set(keep.map(x => x.n.toLowerCase())).size < keep.length) { $("ngMsg").textContent = t("err.unique"); return; }
+  const pos = i => keep.findIndex(x => x.i === i);
+  const meRaw = cloud.user ? +$("ngMe").value : null;
+  const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
+  if (cloud.user) {
+    try { await putOnline(g); }
+    catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
+  } else temp = g;
+  saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true;
+  openGame(g.id);
+});
+
+// ---------- Stand ----------
 function render() {
   const g = current();
   route();
-  document.title = g ? g.name + " · Padel Games Teller" : "Padel Games Teller";
+  document.title = g && GAME_VIEWS[currentView()] ? g.name + " · Padel Games" : t("doc.title");
+  renderStart();
   renderGames();
+  renderMenu(g);
   if (!g) return;
-  const L = g.live, sc = L.scores, P = g.players;
+  const L = g.live, sc = L.scores, inPlay = playing(g), P = g.players.filter(p => inPlay.includes(p.id));
+  const bench = g.players.filter(p => !inPlay.includes(p.id));
+  $("benched").hidden = !bench.length;
+  $("benched").textContent = bench.length ? t("stand.bench", { names: bench.map(p => p.name).join(", ") }) : "";
+  const canPick = isFresh(g) && g.teams.length > 2;
+  $("pickHint").hidden = !canPick;
+  $("unsavedBox").hidden = !!g.cloud;
+  const free = g.players.filter(p => !p.uid);
+  $("claimBox").hidden = !(cloud.user && g.cloud && !myPid(g) && free.length);
+  if (!$("claimBox").hidden) $("claimSel").innerHTML = free.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+
   const sorted = [...P].sort((a, b) => sc[b.id] - sc[a.id]);
   const top = sorted.length ? sc[sorted[0].id] : 0;
   const leaders = P.filter(p => sc[p.id] === top && top > 0).map(p => p.id);
-  $("whereHint").textContent = "Tik op + als een duo of speler een game wint. Klaar? Tik op Sessie opslaan: de eindstand komt bij Sessies en telt mee in de ranglijst. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
+  $("whereHint").textContent = t("stand.hint") + " " + t(g.cloud ? "stand.hintCloud" : "stand.hintTemp");
 
   const list = $("list"); list.innerHTML = "";
   P.forEach(p => {
@@ -322,11 +504,11 @@ function render() {
     const el = document.createElement("div");
     el.className = "player" + (lead ? " lead" : "");
     el.innerHTML = `<div class="rank">${rank}.</div>
-      <div class="info"><div class="name">${esc(p.name)}</div><div class="tag">${lead ? (leaders.length > 1 ? "Gedeeld aan kop" : "Aan kop") : "games gewonnen"}</div></div>
+      <div class="info"><div class="name">${esc(p.name)}${p.id === myPid(g) ? ` <span class="me">${esc(t("stand.me"))}</span>` : ""}</div><div class="tag">${esc(lead ? t(leaders.length > 1 ? "stand.leadShared" : "stand.leadOne") : t("stand.gamesWon"))}</div></div>
       <div class="ctrl">
-        <button class="minus" type="button" aria-label="Game eraf bij ${esc(p.name)}" ${sc[p.id] === 0 || L.locked ? "disabled" : ""}>−</button>
+        <button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: p.name }))}" ${sc[p.id] === 0 || L.locked ? "disabled" : ""}>−</button>
         <div class="score" aria-live="polite">${sc[p.id]}</div>
-        <button class="plus" type="button" aria-label="Game erbij voor ${esc(p.name)}" ${L.locked ? "disabled" : ""}>+</button>
+        <button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: p.name }))}" ${L.locked ? "disabled" : ""}>+</button>
       </div>`;
     el.querySelector(".plus").onclick = () => mutate(d => { if (d.live.locked) return; d.live.scores[p.id] = (d.live.scores[p.id] || 0) + 1; d.live.history.push(p.id); });
     el.querySelector(".minus").onclick = () => mutate(d => {
@@ -336,16 +518,40 @@ function render() {
     list.appendChild(el);
   });
 
+  // Duo-kaarten. Zolang er niet gescoord is en er meer dan twee duo's zijn, kies je het duo op de kaart zelf.
   const tot = L.teamScores, tEl = $("teams"); tEl.innerHTML = "";
   [0, 1].forEach(i => {
     const lead = tot[i] > tot[1 - i], tie = tot[0] === tot[1] && tot[0] > 0;
     const d = document.createElement("div");
     d.className = "team" + (lead ? " lead" : "");
-    d.innerHTML = `<div class="tname">${esc(tname(g, i))}</div><div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${lead ? "Voor met " + (tot[i] - tot[1 - i]) : tie ? "Gelijk" : "games"}</div><div class="ctrl"><button class="minus" type="button" aria-label="Game eraf bij ${esc(tname(g, i))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="Game erbij voor ${esc(tname(g, i))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
-    d.querySelector(".plus").onclick = () => mutate(x => { if (x.live.locked) return; x.live.teamScores[i]++; x.live.history.push("team:" + i); });
+    let head = `<div class="tname">${esc(tname(g, i))}</div>`;
+    if (canPick) {
+      const other = duoKey(L.duos[1 - i]);
+      const opts = g.teams.filter(x => duoKey(x) !== other)
+        .map(x => `<option value="${esc(duoKey(x))}"${duoKey(x) === duoKey(L.duos[i]) ? " selected" : ""}>${esc(duoName(g, x))}</option>`).join("");
+      // naam blijft leesbaar (mag over twee regels); een onzichtbare keuzelijst ligt erover
+      head = `${i === 1 ? `<span class="tpick">${esc(t("stand.opponent"))}</span>` : ""}<div class="tpickwrap"><div class="tname">${esc(tname(g, i))} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(i === 1 ? t("stand.opponent") : t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
+    }
+    d.innerHTML = `${head}<div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${esc(lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games"))}</div><div class="ctrl"><button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: tname(g, i) }))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: tname(g, i) }))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
+    const sel = d.querySelector(".duosel");
+    if (sel) sel.onchange = () => {
+      const key = sel.value;
+      mutate(x => {
+        if (!isFresh(x)) return;
+        const pick = x.teams.find(y => duoKey(y) === key);
+        if (pick && duoKey(x.live.duos[1 - i]) !== key) x.live.duos[i] = clone(pick);
+      });
+    };
+    // een game voor het duo telt ook voor beide spelers van dat duo
+    d.querySelector(".plus").onclick = () => mutate(x => {
+      if (x.live.locked) return;
+      x.live.teamScores[i]++; x.live.history.push("team:" + i);
+      x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
+    });
     d.querySelector(".minus").onclick = () => mutate(x => {
       if (x.live.locked || !(x.live.teamScores[i] > 0)) return;
       x.live.teamScores[i]--; const k = x.live.history.lastIndexOf("team:" + i); if (k > -1) x.live.history.splice(k, 1);
+      x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
     });
     tEl.appendChild(d);
     if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
@@ -358,94 +564,117 @@ function render() {
   renderArchive(g);
 }
 
-// Uitslag van één sessie (= afgesloten sessie): het team met de meeste teamgames wint
-function matchResult(s) {
-  const a = Number(s.teamScores[0]) || 0, b = Number(s.teamScores[1]) || 0;
-  return a > b ? 0 : b > a ? 1 : -1; // -1 = gelijkspel
+$("claimBox").addEventListener("submit", e => {
+  e.preventDefault();
+  const pid = $("claimSel").value, uid = cloud.user && cloud.user.uid; if (!uid) return;
+  mutate(x => {
+    if (x.players.some(p => p.uid === uid)) return;
+    const p = x.players.find(q => q.id === pid); if (p && !p.uid) p.uid = uid;
+  });
+  notice(t("claim.done"));
+});
+async function saveCurrent() {
+  const g = current(); if (!g || g.cloud) return;
+  if (!cloud.user) { needLogin("login.toSave"); return; }
+  try { await putOnline(g); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
+  catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
 }
-const teamOf = (g, pid) => g.teams.findIndex(t => t.members.includes(pid));
+$("unsavedLogin").onclick = saveCurrent;
+$("saveBtn").onclick = saveCurrent;
 
+// ---------- Ranglijst ----------
 function renderRank(g) {
   const w = $("wins"); w.innerHTML = "";
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
   const done = g.sessions;
-  // alleen de eindscores van opgeslagen sessies (plus correcties); de lopende sessie telt pas mee na opslaan
-  const gc = {}; g.players.forEach(p => gc[p.id] = 0); const tg = [0, 0];
-  done.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
+  const gc = {}, pp = {}, gp = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; gp[p.id] = 0; });
+  const duos = {}; let duoGames = 0;
+  g.teams.forEach(d => { duos[duoKey(d)] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 }; });
+  done.forEach(s => {
+    const r = matchResult(s);
+    // spelers: alle punten van de sessie samen zijn de gespeelde games; wat een speler zelf won is winst, de rest verlies
+    const inS = s.duos.flatMap(d => d.members), played = gamesPlayed(s);
+    inS.forEach(pid => { if (pid in gp) { const own = Number(s.scores[pid]) || 0; gp[pid] += Math.max(played, own); pp[pid]++; gc[pid] += own; } });
+    s.duos.forEach((d, i) => {
+      const k = duoKey(d);
+      const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
+      const n = Number(s.teamScores[i]) || 0;
+      e.p++; e.g += n; duoGames += n;
+      // duo's tellen in duo-games: bij een gelijke sessie gaan alle games van die sessie naar G,
+      // anders zijn je eigen games W en de games van het andere duo V
+      const opp = Number(s.teamScores[1 - i]) || 0;
+      if (r === -1) e.d += n + opp; else { e.w += n; e.l += opp; }
+    });
+  });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
-  [0, 1].forEach(i => tg[i] = Math.max(0, tg[i] + g.adjust.teams[i]));
-  const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
+  // individuele games = gespeelde games (een duo-game is 1 game), opgeteld over alle sessies
+  const totalGames = done.reduce((n, s) => n + gamesPlayed(s), 0);
+  const kpi = (n, k, mode) => `<div class="kpi" data-mode="${mode}"><b>${n}</b><span>${esc(t(k))}</span></div>`;
+  const sessKey = done.length === 1 ? "kpi.session" : "kpi.sessions";
+  $("rankKpis").innerHTML = kpi(done.length, sessKey, "duo") + kpi(duoGames, "kpi.duoGames", "duo")
+    + kpi(done.length, sessKey, "spelers") + kpi(totalGames, "kpi.indivGames", "spelers");
 
-  $("rankKpis").innerHTML = [
-    [done.length, done.length === 1 ? "sessie" : "sessies"],
-    [tg[0] + tg[1], "duo-games"],
-    [totalGames, "individuele games"],
-  ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
-
-  // wdl: ook winst / gelijk / verlies tonen (alleen bij teams)
-  const board = (title, sub, label, rows, wdl) => {
-    rows.sort(wdl ? (a, b) => b.w - a.w || a.l - b.l : (a, b) => b.g - a.g);
-    const key = r => wdl ? [r.w, r.l].join("|") : String(r.g);
+  // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
+  const table = (title, sub, label, cols, rows, sort, kind) => {
+    rows.sort(sort);
+    const key = r => cols.map(c => r[c.k]).join("|");
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
-      const top = (wdl ? best.w > 0 : best.g > 0) && key(r) === key(best);
-      const tail = wdl ? `<td><span class="n w">${r.w}</span></td><td><span class="n">${r.l}</span></td>` : `<td><span class="n w">${r.g}</span></td>`;
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td>${tail}</tr>`;
+      const top = best && best.w > 0 && key(r) === key(best);
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
     }).join("");
-    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = wdl ? "duo" : "spelers";
-    const htail = wdl ? `<th><abbr title="Gewonnen games">W</abbr></th><th><abbr title="Verloren games">V</abbr></th>` : `<th>Wins</th>`;
-    el.innerHTML = `<table><caption>${title}<small>${sub}</small></caption><thead><tr><th>${label}</th><th>Sessies</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
+    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = kind;
+    el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th>${cols.map(c => `<th>${c.title ? `<abbr title="${esc(t(c.title))}">${esc(t(c.label))}</abbr>` : esc(t(c.label))}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  // team: W = gewonnen games, V = verloren games (= games van het andere duo)
-  board("Duo's", "W = gewonnen games, V = verloren games als duo", "Duo", [0, 1].map(i => ({ name: tname(g, i), p: done.length, w: tg[i], l: tg[1 - i] })), true);
-  board("Individuele spelers", "Wins = games die je zelf won", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
+  table(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"),
+    [{ k: "p", label: "rank.sessions" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "d", label: "rank.d", title: "rank.dT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
+    Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo");
+  table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
+    [{ k: "p", label: "rank.sessions" }, { k: "gp", label: "rank.played", title: "rank.playedT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
+    g.players.map(p => { const won = gc[p.id]; return { name: p.name, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
+    (a, b) => b.w - a.w || a.l - b.l, "spelers");
   applyRankMode();
-  $("winsHint").textContent = "De ranglijst telt de eindscores van opgeslagen sessies bij elkaar op. " + (live ? "De sessie die nu loopt telt mee zodra je hem opslaat met Sessie opslaan." : "Een nieuwe sessie telt mee zodra je hem opslaat.");
+  $("winsHint").textContent = t("rank.hint") + (live ? t("rank.hintLive") : "");
 }
-
-// Ranglijst: keuze tussen duo's en spelers
 const RKEY = "padel-rank-mode";
 function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
-function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
+function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board, #rankKpis .kpi").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
 try { const saved = localStorage.getItem(RKEY); const r = saved && document.querySelector(`input[name="rankMode"][value="${saved}"]`); if (r) r.checked = true; } catch (e) {}
 document.querySelectorAll('input[name="rankMode"]').forEach(r => r.addEventListener("change", () => { applyRankMode(); try { localStorage.setItem(RKEY, rankMode()); } catch (e) {} }));
 
+// ---------- Sessies ----------
 function winnersOf(g, s) {
-  const ps = g.players.map(p => Number(s.scores[p.id]) || 0), ts = [0, 1].map(i => Number(s.teamScores[i]) || 0);
-  const pTop = Math.max(...ps), tTop = Math.max(...ts);
-  return {
-    players: pTop > 0 ? g.players.filter((p, i) => ps[i] === pTop).map(p => p.name) : [],
-    teams: tTop > 0 ? [0, 1].filter(i => ts[i] === tTop) : [],
-    tTie: tTop > 0 && ts[0] === ts[1],
-  };
+  const inS = g.players.filter(p => s.duos.some(d => d.members.includes(p.id)));
+  const ps = inS.map(p => Number(s.scores[p.id]) || 0), pTop = Math.max(0, ...ps);
+  return pTop > 0 ? inS.filter((p, i) => ps[i] === pTop).map(p => p.name) : [];
 }
-
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
-  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "sessie" : "sessies"}, nieuwste bovenaan. Een sessie komt hier zodra je hem opslaat.` : "Nog geen sessies. Een sessie komt hier zodra je hem op de Stand-pagina opslaat met Sessie opslaan.";
+  $("matchesSum").textContent = n ? t("matches.sum", { n: nn(n, "n.session", "n.sessions") }) : t("matches.empty");
   g.sessions.forEach(s => {
     const d = new Date(s.date);
-    const day = d.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-    const time = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
-    const r = winnersOf(g, s);
-    const winP = r.players.join(" & ") || "-";
+    const day = d.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    const time = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+    const winP = winnersOf(g, s).join(" & ") || "-";
+    const sp = g.players.filter(p => s.duos.some(x => x.members.includes(p.id)));
+    const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
     el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${s.locked
-        ? `<span class="lock">🔒 Vastgezet</span>`
-        : `<span class="acts"><button class="del edit" type="button">Bewerken</button><button class="del remove" type="button">Verwijderen</button></span>`}</div>
-      <div class="winner"><span class="res">${matchResult(s) === -1 ? "Gelijkspel" : esc(tname(g, matchResult(s))) + " wint"}</span> · Meeste games: ${esc(winP)}</div>
-      <div class="row teamrow"><span class="rl">Duo's</span><span>${esc(tname(g, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(tname(g, 1))}</span></div>
-      <div class="row"><span class="rl">Individueel</span>${g.players.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
-      <div class="ask" hidden><span>Deze sessie verwijderen?</span><button class="no" type="button">Annuleren</button><button class="danger yes" type="button">Verwijderen</button></div>
+        ? `<span class="lock">${esc(t("m.locked"))}</span>`
+        : `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>`}</div>
+      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>
+      <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
+      <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
+      <div class="ask" hidden><span>${esc(t("m.askDelete"))}</span><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></div>
       <div class="editform" hidden>
-        <div class="egrid">${[0, 1].map(i => `<label>${esc(tname(g, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
-        <div class="egrid">${g.players.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
-        <p class="hint">Na opslaan wordt deze sessie vastgezet en kun je hem niet meer bewerken of verwijderen.</p>
-        <div class="ebar"><button class="ecancel" type="button">Annuleren</button><button class="esave" type="button">Opslaan en vastzetten</button></div>
+        <div class="egrid">${[0, 1].map(i => `<label>${esc(sname(g, s, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
+        <div class="egrid">${sp.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
+        <p class="hint">${esc(t("m.editHint"))}</p>
+        <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("m.saveLock"))}</button></div>
       </div>`;
     a.appendChild(el);
     if (s.locked) return;
@@ -461,99 +690,129 @@ function renderArchive(g) {
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
       mutate(x => {
-        const t = x.sessions.find(y => y.id === s.id); if (!t || t.locked) return;
-        Object.entries(ts).forEach(([k, v]) => t.teamScores[+k] = v);
-        Object.entries(ps).forEach(([k, v]) => t.scores[k] = v);
-        t.locked = true;
+        const tt = x.sessions.find(y => y.id === s.id); if (!tt || tt.locked) return;
+        Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
+        Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);
+        tt.locked = true;
       });
     };
   });
 }
 
-// ---------- Spellen beheren ----------
-function openGame(id) {
-  if (!store.games[id]) return;
-  store.currentId = id; saveLocal();
-  watchCurrent(); render();
+// ---------- Menu: dit spel ----------
+function renderMenu(g) {
+  if (!g) return;
+  $("thisGameTitle").textContent = g.name;
+  $("shareBtn").hidden = !g.cloud;
+  $("saveBtn").hidden = !!g.cloud;
+  const own = !g.cloud || (!!cloud.user && g.owner === cloud.user.uid);
+  $("deleteGame").hidden = !own;
+  $("shareInfo").textContent = g.cloud
+    ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
+    : t("share.temp");
 }
 
-const ngInputs = () => ["ngP1", "ngP2", "ngP3", "ngP4"].map(id => $(id));
-function ngTeamsText() {
-  const n = ngInputs().map((x, i) => x.value.trim() || "Speler " + (i + 1));
-  const pi = +$("ngPartner").value;
-  const a = [n[0], n[pi]], b = n.filter((_, i) => i !== 0 && i !== pi);
-  $("ngTeams").textContent = `Duo's: ${a.join(" & ")} tegen ${b.join(" & ")}`;
-  $("ngP1Label").textContent = n[0];
-  [...$("ngPartner").options].forEach(o => { o.textContent = n[+o.value]; });
+// Spelers en duo's aanpassen; nieuwe spelers toevoegen en weer weghalen
+const rnInputs = () => [...$("rnPlayers").querySelectorAll("input")];
+function rnRelabel() {
+  [...$("rnPlayers").querySelectorAll(".prow")].forEach((l, i) => {
+    const inp = l.querySelector("input");
+    l.querySelector(".lt").textContent = inp.dataset.pid ? t("ng.player", { n: i + 1 }) : t("rn.newPlayer");
+  });
 }
-function showNewGame() { $("gamesPanel").hidden = false; syncMenu(); $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
-ngInputs().forEach(x => ["input", "change", "keyup"].forEach(ev => x.addEventListener(ev, ngTeamsText)));
-$("ngPartner").addEventListener("change", ngTeamsText);
-$("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
-$("ngCancel").onclick = () => { $("newGame").hidden = true; };
-$("newGame").addEventListener("submit", async e => {
-  e.preventDefault();
-  const names = ngInputs().map(x => x.value.trim());
-  if (names.some(n => !n)) { $("ngMsg").textContent = "Vul de namen van alle vier de spelers in."; return; }
-  if (new Set(names.map(n => n.toLowerCase())).size < 4) { $("ngMsg").textContent = "Geef elke speler een andere naam."; return; }
-  const g = makeGame($("ngName").value, names, +$("ngPartner").value, false);
-  store.games[g.id] = g;
-  if ($("ngCloud").checked && cloud.user) {
-    try { await putOnline(g); } catch (err) { $("ngMsg").textContent = "Online zetten mislukt, het spel staat nu op dit apparaat: " + err.message; }
-  }
-  saveLocal(); $("newGame").reset(); $("newGame").hidden = true; $("gamesPanel").hidden = true;
-  openGame(g.id);
-});
-
-$("openGames").onclick = () => { const p = $("gamesPanel"); p.hidden = !p.hidden; $("openGames").setAttribute("aria-expanded", String(!p.hidden)); if (!p.hidden) { renderGames(); p.scrollIntoView({ behavior: "smooth", block: "start" }); } };
-$("closeGames").onclick = () => { $("gamesPanel").hidden = true; syncMenu(); };
-
+function rnAddInput(name, pid, focus) {
+  const n = rnInputs().length; if (n >= MAX_PLAYERS) { $("toolMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
+  const inp = playerRow($("rnPlayers"), { label: pid ? t("ng.player", { n: n + 1 }) : t("rn.newPlayer"), value: name, pid, trash: !pid, onInput: () => rnRefresh(), onTrash: () => { rnRelabel(); rnRefresh(); } });
+  if (focus) { rnRefresh(); inp.focus(); }
+}
+function rnRefresh(want) {
+  const inputs = rnInputs();
+  const opts = inputs.map((x, i) => ({ value: i, label: x.value.trim() || (x.dataset.pid ? t("ng.player", { n: i + 1 }) : t("rn.newPlayer")) }));
+  duoRows($("rnDuos"), opts, Math.floor(inputs.length / 2), want);
+  $("rnDuos").querySelectorAll("select").forEach(s => s.onchange = () => rnRefresh());
+  const picks = readDuos($("rnDuos")).flat().map(Number);
+  const left = opts.filter(o => !picks.includes(o.value));
+  $("rnLeft").textContent = left.length ? t("ng.left", { names: left.map(o => o.label).join(", ") }) : "";
+  const me = $("rnMe"), was = me.value;
+  me.innerHTML = `<option value="">${esc(t("rn.nobody"))}</option>` + opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
+  me.value = [...me.options].some(o => o.value === was) ? was : "";
+}
 $("renameBtn").onclick = () => {
   const g = current(); if (!g) return;
-  $("rnName").value = g.name;
-  $("rnPlayers").innerHTML = g.players.map((p, i) => `<label>Speler ${i + 1}<input type="text" maxlength="24" data-pid="${esc(p.id)}" value="${esc(p.name)}"></label>`).join("");
+  $("rnName").value = g.name; $("rnPlayers").innerHTML = "";
+  g.players.forEach(p => rnAddInput(p.name, p.id, false));
+  const idx = pid => g.players.findIndex(p => p.id === pid);
+  const inTeams = g.teams.flatMap(d => d.members.map(idx));
+  const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
+  rnRefresh([...inTeams, ...rest]);
+  const me = myPid(g); $("rnMeRow").hidden = !cloud.user; $("rnMe").value = me ? String(idx(me)) : "";
   $("renameForm").hidden = false; $("toolMsg").textContent = "";
 };
+$("rnAdd").onclick = () => rnAddInput("", "", true);
 $("rnCancel").onclick = () => { $("renameForm").hidden = true; };
 $("renameForm").addEventListener("submit", e => {
   e.preventDefault();
-  const name = $("rnName").value.trim();
-  const names = {}; let empty = false;
-  $("rnPlayers").querySelectorAll("input").forEach(i => { const v = i.value.trim(); if (!v) empty = true; names[i.dataset.pid] = v; });
-  if (empty) { $("toolMsg").textContent = "Geef elke speler een naam."; return; }
-  mutate(x => { if (name) x.name = name; x.players.forEach(p => { if (names[p.id]) p.name = names[p.id]; }); });
-  $("renameForm").hidden = true; $("toolMsg").textContent = "Namen opgeslagen.";
+  const g = current(); if (!g) return;
+  const rows = rnInputs().map((x, i) => ({ i, pid: x.dataset.pid, name: x.value.trim() }));
+  if (rows.some(r => r.pid && !r.name)) { $("toolMsg").textContent = t("err.existingName"); return; }
+  const named = rows.filter(r => r.name);
+  if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("toolMsg").textContent = t("err.unique"); return; }
+  const duoIdx = readDuos($("rnDuos")).map(p => p.map(Number));
+  const picks = duoIdx.flat();
+  if (picks.some(i => !rows[i] || !rows[i].name)) { $("toolMsg").textContent = t("err.names"); return; }
+  if (new Set(picks).size < picks.length) { $("toolMsg").textContent = t("err.oneDuo"); return; }
+  if (duoIdx.length < 2) { $("toolMsg").textContent = t("err.twoDuos"); return; }
+  const name = $("rnName").value.trim(), meSel = $("rnMe").value, uid = cloud.user && cloud.user.uid;
+  const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
+  mutate(x => {
+    if (name) x.name = name;
+    let next = Math.max(0, ...x.players.map(p => parseInt(String(p.id).slice(1), 10) || 0)) + 1;
+    const idToPid = {};
+    rows.forEach(r => {
+      if (r.pid) { const p = x.players.find(q => q.id === r.pid); if (p) { p.name = r.name; idToPid[r.i] = p.id; } }
+      else if (r.name) {
+        const ex = x.players.find(q => q.name.toLowerCase() === r.name.toLowerCase());
+        if (ex) idToPid[r.i] = ex.id;
+        else { const id = "p" + next++; x.players.push({ id, name: r.name }); x.live.scores[id] = 0; idToPid[r.i] = id; }
+      }
+    });
+    x.teams = duoIdx.map(p => ({ members: p.map(i => idToPid[i]) })).filter(d => d.members.every(Boolean));
+    if (uid) {
+      x.players.forEach(p => { if (p.uid === uid) delete p.uid; });
+      if (meSel !== "" && idToPid[+meSel]) { const p = x.players.find(q => q.id === idToPid[+meSel]); if (p && !p.uid) p.uid = uid; }
+    }
+  });
+  $("renameForm").hidden = true;
+  $("toolMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
 });
 
 $("shareBtn").onclick = () => {
   const g = current(); if (!g || !g.cloud) return;
   const url = location.origin + location.pathname + "#spel-" + g.id;
   const box = $("shareLink"); box.value = url; box.hidden = false;
-  const done = () => { $("toolMsg").textContent = "Link gekopieerd. Stuur hem naar je medespelers: ze openen hem en loggen in met Google."; };
-  const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = "Kopieer de link hierboven en stuur hem naar je medespelers."; };
+  const done = () => { $("toolMsg").textContent = t("share.copied"); };
+  const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = t("share.copyFail"); };
   try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
 };
-$("goOnline").onclick = async () => {
-  const g = current(); if (!g || g.cloud || !cloud.user) return;
-  try { await putOnline(g); saveLocal(); openGame(g.id); $("toolMsg").textContent = "Het spel staat nu online. Kopieer de deellink om anderen te laten meedoen."; }
-  catch (e) { $("toolMsg").textContent = "Online zetten mislukt: " + e.message; }
-};
 (() => {
-  const btn = $("deleteGame"); let armed = false, t = null;
+  const btn = $("deleteGame"); let on = false, tm = null;
   btn.onclick = async () => {
-    if (!armed) { armed = true; btn.textContent = "Zeker? Tik nogmaals"; t = setTimeout(() => { armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen"; }, 4000); return; }
-    clearTimeout(t); armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen";
     const g = current(); if (!g) return;
-    if (g.cloud && (!cloud.user || g.owner !== cloud.user.uid)) { $("toolMsg").textContent = "Alleen degene die dit spel heeft gemaakt kan het verwijderen."; return; }
-    try {
-      if (g.cloud) await gref(g.id).delete();
-    } catch (e) { $("toolMsg").textContent = "Verwijderen mislukt: " + e.message; return; }
+    if (!on) {
+      on = true; btn.textContent = t("del.ask", { name: g.name });
+      $("toolMsg").textContent = t("del.warn", { name: g.name, n: nn(g.sessions.length, "n.session", "n.sessions") });
+      tm = setTimeout(() => { on = false; btn.textContent = t("tools.delete"); $("toolMsg").textContent = ""; }, 5000); return;
+    }
+    clearTimeout(tm); on = false; btn.textContent = t("tools.delete");
+    if (g.cloud && (!cloud.user || g.owner !== cloud.user.uid)) { $("toolMsg").textContent = t("del.onlyOwner"); return; }
+    try { if (g.cloud) await gref(g.id).delete(); }
+    catch (e) { $("toolMsg").textContent = t("del.fail", { msg: e.message }); return; }
     if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
-    delete store.games[g.id];
-    const next = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
-    store.currentId = next ? next.id : null; saveLocal();
-    if (next) openGame(next.id); else { render(); showNewGame(); }
+    if (temp && temp.id === g.id) temp = null; else delete store.games[g.id];
+    store.currentId = null; saveLocal(); menuOpen = false;
     $("toolMsg").textContent = "";
+    go("spellen"); render();
+    notice(t("del.done", { name: g.name }));
   };
 })();
 
@@ -561,7 +820,11 @@ $("goOnline").onclick = async () => {
 $("undo").onclick = () => mutate(x => {
   if (x.live.locked) return;
   const n = x.live.history.pop();
-  if (n && n.startsWith("team:")) { const i = +n.slice(5); if (x.live.teamScores[i] > 0) x.live.teamScores[i]--; }
+  if (n && n.startsWith("team:")) {
+    const i = +n.slice(5);
+    if (x.live.teamScores[i] > 0) x.live.teamScores[i]--;
+    x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
+  }
   else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
 });
 const conf = $("confirm");
@@ -569,64 +832,67 @@ $("reset").onclick = () => { conf.hidden = false; };
 $("cancel").onclick = () => { conf.hidden = true; };
 function newSession() {
   const g0 = current();
-  const had = g0 && (g0.players.some(p => g0.live.scores[p.id] > 0) || g0.live.teamScores.some(v => v > 0));
+  const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
-    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), scores: { ...L.scores }, teamScores: [...L.teamScores], locked: L.locked });
+    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores], locked: L.locked });
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
   });
   conf.hidden = true;
-  notice(had ? "Sessie opgeslagen. Je vindt hem bij Sessies en hij telt mee in de ranglijst." : "Er stond nog niets op de stand, dus er is niets opgeslagen.");
+  notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
 $("doReset").onclick = newSession;
 $("startNew").onclick = () => { newSession(); window.scrollTo({ top: 0, behavior: "smooth" }); };
-arm($("lockLive"), "Stand vastzetten", "Zeker? Tik nogmaals", () => mutate(x => { x.live.locked = true; }));
+arm($("lockLive"), "stand.lock", "stand.lockSure", () => mutate(x => { x.live.locked = true; }));
 
 // ---------- Gegevens overzetten ----------
 const trBox = $("transfer"), trOut = $("exportBox"), trIn = $("importBox"), trMsg = $("transferMsg");
 function trFill() {
   const g = current();
   if (!g) { trOut.value = ""; return; }
-  const out = clone(g); delete out.cloud; delete out.members; delete out.owner;
-  trOut.value = JSON.stringify({ app: "padel-score", v: 2, spel: out });
+  const out = clone(g); delete out.cloud; delete out.members; delete out.owner; delete out.ownerName;
+  out.players.forEach(p => delete p.uid);
+  trOut.value = JSON.stringify({ app: "padel-score", v: 3, spel: out });
 }
 trBox.addEventListener("toggle", () => { if (trBox.open) trFill(); });
 $("copyExport").onclick = () => {
   trFill();
-  if (!trOut.value) { trMsg.textContent = "Er is nog geen spel om over te zetten."; return; }
-  const done = () => { trMsg.textContent = "Code gekopieerd. Plak hem in het scorebord op het andere apparaat."; };
-  const fallback = () => { trOut.focus(); trOut.select(); trMsg.textContent = "Kopiëren lukte niet automatisch. De code is geselecteerd: kopieer hem zelf."; };
+  if (!trOut.value) { trMsg.textContent = t("tr.none"); return; }
+  const done = () => { trMsg.textContent = t("tr.copied"); };
+  const fallback = () => { trOut.focus(); trOut.select(); trMsg.textContent = t("tr.copyFail"); };
   try { navigator.clipboard.writeText(trOut.value).then(done, fallback); } catch (e) { fallback(); }
 };
-arm($("doImport"), "Importeren", "Zeker? Tik nogmaals", () => {
+arm($("doImport"), "tr.import", "stand.lockSure", async () => {
   let d; try { d = JSON.parse(trIn.value.trim()); } catch (e) { d = null; }
   let g = null;
   if (d && d.app === "padel-score" && d.spel) g = normalize(clone(d.spel));
   else if (d && d.app === "padel-games" && d.live) g = fromV1(d.live, d.sessions, d.adjust);
-  if (!g || g.players.length !== 4) { trMsg.textContent = "Deze code wordt niet herkend. Kopieer hem opnieuw via Code kopiëren op het andere apparaat."; return; }
+  if (!g || g.players.length < 4) { trMsg.textContent = t("tr.bad"); return; }
   g.id = rid(); g.cloud = false; g.owner = null; g.members = []; g.updated = Date.now();
-  store.games[g.id] = g; saveLocal(); openGame(g.id);
+  g.players.forEach(p => delete p.uid);
+  if (cloud.user) { try { await putOnline(g); } catch (e) { temp = g; notice(t("cloud.saveFail", { msg: e.message })); } }
+  else temp = g;
+  saveLocal(); openGame(g.id);
   trIn.value = "";
-  trMsg.textContent = `Geïmporteerd als nieuw spel "${g.name}" met ${g.sessions.length} ${g.sessions.length === 1 ? "sessie" : "sessies"}.` + (cloud.user ? " Zet het online via Spellen en namen om het te delen." : "");
+  notice(t("tr.done", { name: g.name, n: nn(g.sessions.length, "n.session", "n.sessions") }));
 });
 
 // ---------- Start ----------
+applyStatic();
 loadLocal();
-seedMain();
 const m = location.hash.match(/^#spel-([A-Za-z0-9]{10,40})$/);
 if (m) {
   if (store.games[m[1]] && store.games[m[1]].cloud) store.currentId = m[1];
   else cloud.pendingJoin = m[1];
-  try { history.replaceState(null, "", location.pathname + location.search + "#stand"); } catch (e) {}
 }
+if (!current()) store.currentId = null;
+try { history.replaceState(null, "", location.pathname + location.search + (m && store.currentId === m[1] ? "#stand" : "#start")); } catch (e) {}
 render();
-if (!current() && !cloud.pendingJoin) showNewGame();
 initCloud().then(() => {
-  if (cloud.pendingJoin && !cloud.on) notice("Dit is een link naar een gedeeld spel, maar online spellen zijn op deze website nog niet ingesteld.");
-  else if (cloud.pendingJoin && !cloud.user) needLogin("Log in met Google om dit gedeelde spel te openen.");
+  if (cloud.pendingJoin && !cloud.on) notice(t("cloud.off"));
+  else if (cloud.pendingJoin && !cloud.user) notice(t("login.need", { what: t("login.toOpen") }));
 });
-
-window.addEventListener("storage", e => { if (e.key === LKEY) { loadLocal(); render(); } });
+window.addEventListener("beforeunload", e => { if (temp && (temp.sessions.length || !isFresh(temp))) { e.preventDefault(); e.returnValue = ""; } });
 })();
