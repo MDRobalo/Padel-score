@@ -166,3 +166,5 @@ main{display:flex;flex-direction:column;gap:16px}
 .account .google:disabled{opacity:.6;cursor:progress}
 .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 .kpi b{font-size:1.7rem}
+.board caption small{display:block;font-family:var(--body);font-weight:400;font-size:.8rem;text-transform:none;letter-spacing:0;color:var(--muted);margin-top:2px}
+.past .row .rl{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;flex-basis:100%}

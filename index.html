@@ -79,21 +79,21 @@
 
   <!-- De stand -->
   <main id="board">
-    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Start een nieuwe sessie om de scores van vandaag bij te houden.</span><button id="startNew" type="button">Nieuwe sessie starten</button></div>
-    <div class="section">Teams</div>
+    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Sla de wedstrijd op om verder te spelen.</span><button id="startNew" type="button">Wedstrijd opslaan</button></div>
+    <div class="section">Duo's</div>
     <div class="teams" id="teams"></div>
-    <div class="section">Spelers</div>
+    <div class="section">Individuele spelers</div>
     <div class="list" id="list"></div>
     <div class="bar">
       <button id="undo" type="button">Laatste ongedaan maken</button>
       <button id="lockLive" type="button">Stand vastzetten</button>
-      <button id="reset" type="button">Nieuwe sessie</button>
+      <button id="reset" type="button" class="primary">Wedstrijd opslaan</button>
     </div>
     <div class="confirm" id="confirm" hidden>
-      <p class="hint">De huidige stand wordt opgeslagen met de datum van vandaag. Daarna gaan alle scores terug naar 0.</p>
+      <p class="hint">De eindstand wordt met de datum van vandaag opgeslagen bij Wedstrijden en opgeteld bij de ranglijst. Daarna begint een nieuwe wedstrijd op 0.</p>
       <div class="bar">
         <button id="cancel" type="button">Annuleren</button>
-        <button id="doReset" type="button" class="danger">Opslaan en nieuw</button>
+        <button id="doReset" type="button" class="primary">Opslaan</button>
       </div>
     </div>
     <p class="hint" id="whereHint">Tik op + als een speler een game wint.</p>

@@ -307,7 +307,7 @@ function render() {
   const top = sorted.length ? sc[sorted[0].id] : 0;
   const leaders = P.filter(p => sc[p.id] === top && top > 0).map(p => p.id);
   $("total").textContent = P.reduce((s, p) => s + sc[p.id], 0);
-  $("whereHint").textContent = "Tik op + als een speler een game wint. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
+  $("whereHint").textContent = "Tik op + als een duo of speler een game wint. Klaar? Tik op Wedstrijd opslaan: de eindstand komt bij Wedstrijden en telt mee in de ranglijst. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
 
   const list = $("list"); list.innerHTML = "";
   P.forEach(p => {
@@ -364,21 +364,21 @@ function renderRank(g) {
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
   const done = g.sessions;
-  // games (inclusief lopende wedstrijd en correcties)
-  const gc = {}; g.players.forEach(p => gc[p.id] = Number(L.scores[p.id]) || 0); const tg = [0, 1].map(i => Number(L.teamScores[i]) || 0);
+  // alleen de eindscores van opgeslagen wedstrijden (plus correcties); de lopende wedstrijd telt pas mee na opslaan
+  const gc = {}; g.players.forEach(p => gc[p.id] = 0); const tg = [0, 0];
   done.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
   [0, 1].forEach(i => tg[i] = Math.max(0, tg[i] + g.adjust.teams[i]));
   const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
 
   $("rankKpis").innerHTML = [
-    [done.length, done.length === 1 ? "sessie gespeeld" : "sessies gespeeld"],
-    [totalGames, "spelersgames"],
-    [tg[0] + tg[1], "teamgames"],
+    [done.length, done.length === 1 ? "wedstrijd" : "wedstrijden"],
+    [tg[0] + tg[1], "duo-games"],
+    [totalGames, "individuele games"],
   ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
 
   // wdl: ook winst / gelijk / verlies tonen (alleen bij teams)
-  const board = (title, label, rows, wdl) => {
+  const board = (title, sub, label, rows, wdl) => {
     rows.sort(wdl ? (a, b) => b.w - a.w || a.l - b.l : (a, b) => b.g - a.g);
     const key = r => wdl ? [r.w, r.l].join("|") : String(r.g);
     const best = rows[0]; let pos = 0, prev = null;
@@ -390,13 +390,13 @@ function renderRank(g) {
     }).join("");
     const el = document.createElement("div"); el.className = "board wide";
     const htail = wdl ? `<th><abbr title="Gewonnen games">W</abbr></th><th><abbr title="Verloren games">V</abbr></th>` : `<th>Wins</th>`;
-    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Sessies</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
+    el.innerHTML = `<table><caption>${title}<small>${sub}</small></caption><thead><tr><th>${label}</th><th>Sessies</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
   // team: W = gewonnen games, V = verloren games (= games van het andere duo)
-  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, w: tg[i], l: tg[1 - i] })), true);
-  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
-  $("winsHint").textContent = "Sessies = aantal gespeelde sessies. Wins = alle gewonnen games bij elkaar opgeteld" + (live ? ", inclusief de lopende sessie" : "") + ". Teams: W = gewonnen games, V = verloren games (de games die het andere duo won).";
+  board("Duo's", "W = gewonnen games, V = verloren games als duo", "Duo", [0, 1].map(i => ({ name: tname(g, i), p: done.length, w: tg[i], l: tg[1 - i] })), true);
+  board("Individuele spelers", "Wins = games die je zelf won", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
+  $("winsHint").textContent = "De ranglijst telt de eindscores van opgeslagen wedstrijden bij elkaar op. " + (live ? "De wedstrijd die nu loopt telt mee zodra je hem opslaat met Wedstrijd opslaan." : "Een nieuwe wedstrijd telt mee zodra je hem opslaat.");
 }
 
 function winnersOf(g, s) {
@@ -412,7 +412,7 @@ function winnersOf(g, s) {
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
-  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "wedstrijd" : "wedstrijden"}, nieuwste bovenaan. Een wedstrijd komt hier zodra je een nieuwe sessie start.` : "Nog geen wedstrijden. Een wedstrijd komt hier zodra je op de Stand-pagina een nieuwe sessie start.";
+  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "wedstrijd" : "wedstrijden"}, nieuwste bovenaan. Een wedstrijd komt hier zodra je hem opslaat.` : "Nog geen wedstrijden. Een wedstrijd komt hier zodra je hem op de Stand-pagina opslaat met Wedstrijd opslaan.";
   g.sessions.forEach(s => {
     const d = new Date(s.date);
     const day = d.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -424,8 +424,8 @@ function renderArchive(g) {
         ? `<span class="lock">🔒 Vastgezet</span>`
         : `<span class="acts"><button class="del edit" type="button">Bewerken</button><button class="del remove" type="button">Verwijderen</button></span>`}</div>
       <div class="winner"><span class="res">${matchResult(s) === -1 ? "Gelijkspel" : esc(tname(g, matchResult(s))) + " wint"}</span> · Meeste games: ${esc(winP)}</div>
-      <div class="row teamrow">${[0, 1].map(i => `<span>${esc(tname(g, i))}: <b>${Number(s.teamScores[i]) || 0}</b></span>`).join("")}</div>
-      <div class="row">${g.players.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
+      <div class="row teamrow"><span class="rl">Duo's</span><span>${esc(tname(g, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(tname(g, 1))}</span></div>
+      <div class="row"><span class="rl">Individueel</span>${g.players.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>Deze sessie verwijderen?</span><button class="no" type="button">Annuleren</button><button class="danger yes" type="button">Verwijderen</button></div>
       <div class="editform" hidden>
         <div class="egrid">${[0, 1].map(i => `<label>${esc(tname(g, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
@@ -468,7 +468,7 @@ function ngTeamsText() {
   const n = ngInputs().map((x, i) => x.value.trim() || "Speler " + (i + 1));
   const pi = +$("ngPartner").value;
   const a = [n[0], n[pi]], b = n.filter((_, i) => i !== 0 && i !== pi);
-  $("ngTeams").textContent = `Teams: ${a.join(" & ")} tegen ${b.join(" & ")}`;
+  $("ngTeams").textContent = `Duo's: ${a.join(" & ")} tegen ${b.join(" & ")}`;
   [...$("ngPartner").options].forEach(o => { o.textContent = n[+o.value]; });
 }
 function showNewGame() { $("gamesPanel").hidden = false; syncMenu(); $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
@@ -555,6 +555,8 @@ const conf = $("confirm");
 $("reset").onclick = () => { conf.hidden = false; };
 $("cancel").onclick = () => { conf.hidden = true; };
 function newSession() {
+  const g0 = current();
+  const had = g0 && (g0.players.some(p => g0.live.scores[p.id] > 0) || g0.live.teamScores.some(v => v > 0));
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
@@ -563,6 +565,7 @@ function newSession() {
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
   });
   conf.hidden = true;
+  notice(had ? "Wedstrijd opgeslagen. Je vindt hem bij Wedstrijden en hij telt mee in de ranglijst." : "Er stond nog niets op de stand, dus er is niets opgeslagen.");
 }
 $("doReset").onclick = newSession;
 $("startNew").onclick = () => { newSession(); window.scrollTo({ top: 0, behavior: "smooth" }); };
