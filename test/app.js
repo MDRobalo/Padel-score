@@ -287,6 +287,10 @@ function route() {
   $("transfer").hidden = v !== "stand";
   $("menuPanel").hidden = !menuOpen;
   $("thisGame").hidden = !(inGame && g);
+  // het menu is er alleen voor wie is ingelogd
+  if (!cloud.user) menuOpen = false;
+  $("openMenu").hidden = !cloud.user;
+  $("menuPanel").hidden = !menuOpen;
   $("openMenu").setAttribute("aria-expanded", String(menuOpen));
 }
 window.addEventListener("hashchange", () => { menuOpen = false; render(); window.scrollTo({ top: 0 }); });
