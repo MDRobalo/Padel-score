@@ -305,8 +305,17 @@ function mutate(fn) {
     cloud.db.runTransaction(async tr => {
       const s = await tr.get(ref);
       if (!s.exists) throw new Error("not found");
-      const d = normalize({ ...s.data(), id: g.id }); fn(d); d.updated = Date.now();
-      const out = clone(d); delete out.cloud; delete out.id; tr.set(ref, out);
+      const raw = s.data();
+      const d = normalize({ ...JSON.parse(JSON.stringify(raw)), id: g.id });
+      const before = new Set(d.sessions.map(x => x.id));
+      fn(d); d.updated = Date.now();
+      const out = clone(d); delete out.cloud; delete out.id;
+      // Niet de maker? Dan blijven bestaande sessies precies zoals ze online staan; alleen nieuwe sessies komen erbij.
+      if (raw.owner !== cloud.user.uid) {
+        const old = Array.isArray(raw.sessions) ? raw.sessions : [];
+        out.sessions = [...out.sessions.filter(x => !before.has(x.id)), ...old];
+      }
+      tr.set(ref, out);
     }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
   } else {
     fn(g); g.updated = Date.now(); if (g !== temp) saveLocal(); render();
@@ -531,12 +540,12 @@ function showNewGame() {
   go("spellen");
   const fresh = !ngInputs().length;
   if (fresh) for (let i = 0; i < 4; i++) ngAddInput(false);
-  $("newGame").hidden = false; $("ngMsg").textContent = ""; ngRefresh(fresh);
+  $("newGame").hidden = false; $("newGameBtn").hidden = true; $("ngMsg").textContent = ""; ngRefresh(fresh);
   setTimeout(() => $("newGame").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
 }
 $("ngAddPlayer").onclick = () => ngAddInput(true);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
-$("ngCancel").onclick = () => { $("newGame").hidden = true; };
+$("ngCancel").onclick = () => { $("newGame").hidden = true; $("newGameBtn").hidden = false; };
 $("newGame").addEventListener("submit", async e => {
   e.preventDefault();
   const raw = ngInputs().map(x => x.value.trim());
@@ -554,7 +563,7 @@ $("newGame").addEventListener("submit", async e => {
     try { await putOnline(g); }
     catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
   } else temp = g;
-  saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true;
+  saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
   openGame(g.id);
 });
 

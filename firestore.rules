@@ -15,10 +15,17 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.owner == uid()
         && request.resource.data.members == [uid()];
-      // Deelnemers mogen scoren en bewerken, maar de eigenaar niet veranderen.
+      // Deelnemers mogen scoren en sessies opslaan, maar de eigenaar niet veranderen.
       // Wie nog niet meedoet, mag alleen zichzelf toevoegen (meedoen via de link).
+      // Bestaande sessies bewerken of verwijderen mag alleen de eigenaar; anderen mogen er alleen nieuwe bovenop zetten.
+      function sessionsKept() {
+        let oldS = resource.data.get('sessions', []);
+        let newS = request.resource.data.get('sessions', []);
+        return newS.size() >= oldS.size() && newS[newS.size() - oldS.size():newS.size()] == oldS;
+      }
       allow update: if signedIn() && (
-        (uid() in resource.data.members && request.resource.data.owner == resource.data.owner)
+        (uid() in resource.data.members && request.resource.data.owner == resource.data.owner
+          && (resource.data.owner == uid() || sessionsKept()))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
             && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
             && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)
