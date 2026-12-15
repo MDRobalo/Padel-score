@@ -275,8 +275,6 @@ function route() {
   $("viewGames").hidden = v !== "spellen";
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
-  $("gameName").hidden = !inGame;
-  if (inGame && g) $("gameName").textContent = g.name;
   document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   $("transfer").hidden = v !== "stand";
   $("menuPanel").hidden = !menuOpen;
@@ -342,7 +340,7 @@ function renderStart() {
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
   $("profAvatar").textContent = name.trim().charAt(0).toUpperCase();
   const s = myStats();
-  $("myKpis").innerHTML = [[s.p, "kpi.played"], [s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
+  $("myKpis").innerHTML = [[s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim")
     : t("note.stats", { games: nn(s.linked, "n.spel", "n.spellen") });
@@ -593,9 +591,12 @@ function renderRank(g) {
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
-  const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
-  $("rankKpis").innerHTML = [[done.length, done.length === 1 ? "kpi.session" : "kpi.sessions"], [duoGames, "kpi.duoGames"], [totalGames, "kpi.indivGames"]]
-    .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
+  // individuele games = gespeelde games (een duo-game is 1 game), opgeteld over alle sessies
+  const totalGames = done.reduce((n, s) => n + gamesPlayed(s), 0);
+  const kpi = (n, k, mode) => `<div class="kpi" data-mode="${mode}"><b>${n}</b><span>${esc(t(k))}</span></div>`;
+  const sessKey = done.length === 1 ? "kpi.session" : "kpi.sessions";
+  $("rankKpis").innerHTML = kpi(done.length, sessKey, "duo") + kpi(duoGames, "kpi.duoGames", "duo")
+    + kpi(done.length, sessKey, "spelers") + kpi(totalGames, "kpi.indivGames", "spelers");
 
   // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
   const table = (title, sub, label, cols, rows, sort, kind) => {
@@ -623,7 +624,7 @@ function renderRank(g) {
 }
 const RKEY = "padel-rank-mode";
 function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
-function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
+function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board, #rankKpis .kpi").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
 try { const saved = localStorage.getItem(RKEY); const r = saved && document.querySelector(`input[name="rankMode"][value="${saved}"]`); if (r) r.checked = true; } catch (e) {}
 document.querySelectorAll('input[name="rankMode"]').forEach(r => r.addEventListener("change", () => { applyRankMode(); try { localStorage.setItem(RKEY, rankMode()); } catch (e) {} }));
 
