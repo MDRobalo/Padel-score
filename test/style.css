@@ -263,3 +263,5 @@ h1 .home{color:inherit;text-decoration:none}
 #acctBox .account .google.big svg{background:#fff;border-radius:50%;padding:3px;width:24px;height:24px;box-sizing:border-box}
 #acctBox .account .google.big:disabled{opacity:.7}
 #tryBox{gap:8px}
+.warnmsg:empty{display:none}
+.warnmsg{font-weight:600;color:var(--fg)}

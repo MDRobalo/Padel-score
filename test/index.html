@@ -123,7 +123,6 @@
       <span data-i18n="claim.q"></span>
       <div class="claimrow"><select id="claimSel" data-i18n-aria="claim.label"></select><button type="submit" class="primary" data-i18n="claim.btn">Dit ben ik</button></div>
     </form>
-    <div class="lockbanner" id="liveLock" hidden><span data-i18n="lock.banner"></span><button id="startNew" type="button" data-i18n="lock.btn">Sessie opslaan</button></div>
     <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
     <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
     <div class="teams" id="teams"></div>
@@ -132,16 +131,9 @@
     <p class="hint" id="benched" hidden></p>
     <div class="bar">
       <button id="undo" type="button" data-i18n="stand.undo">Laatste ongedaan maken</button>
-      <button id="lockLive" type="button">Stand vastzetten</button>
       <button id="reset" type="button" class="primary" data-i18n="stand.save">Sessie opslaan</button>
     </div>
-    <div class="confirm" id="confirm" hidden>
-      <p class="hint" data-i18n="stand.confirm"></p>
-      <div class="bar">
-        <button id="cancel" type="button" data-i18n="cancel">Annuleren</button>
-        <button id="doReset" type="button" class="primary" data-i18n="save">Opslaan</button>
-      </div>
-    </div>
+    <p class="hint warnmsg" id="saveMsg" role="status"></p>
     <p class="hint" id="whereHint"></p>
   </main>
 

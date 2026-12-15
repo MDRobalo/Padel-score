@@ -81,7 +81,7 @@ function normalize(g) {
   g.players.forEach(p => { g.live.scores[p.id] = Number(g.live.scores[p.id]) || 0; });
   g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
   g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
-  g.live.locked = !!g.live.locked;
+  g.live.locked = false; // vastzetten van de stand bestaat niet meer
   g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
   g.sessions.forEach(s => { if (!s.id) s.id = rid(10); if (!twoOk(s.duos)) s.duos = clone(g.teams.slice(0, 2)); });
   g.adjust = g.adjust || {}; g.adjust.players = g.adjust.players || {};
@@ -284,7 +284,8 @@ function route() {
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
   document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
-  $("transfer").hidden = v !== "stand";
+  // gegevens overzetten: alleen voor wie het spel heeft gemaakt
+  $("transfer").hidden = v !== "stand" || !(g && g.cloud && cloud.user && g.owner === cloud.user.uid);
   $("menuPanel").hidden = !menuOpen;
   $("thisGame").hidden = !(inGame && g);
   // het menu is er alleen voor wie is ingelogd
@@ -561,9 +562,7 @@ function render() {
     if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
   });
 
-  $("undo").disabled = L.history.length === 0 || L.locked;
-  $("liveLock").hidden = !L.locked;
-  $("lockLive").hidden = L.locked;
+  $("undo").disabled = L.history.length === 0;
   renderRank(g);
   renderArchive(g);
 }
@@ -667,9 +666,7 @@ function renderArchive(g) {
     const sp = g.players.filter(p => s.duos.some(x => x.members.includes(p.id)));
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
-    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${s.locked
-        ? `<span class="lock">${esc(t("m.locked"))}</span>`
-        : `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>`}</div>
+    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div><span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span></div>
       <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
@@ -677,15 +674,13 @@ function renderArchive(g) {
       <div class="editform" hidden>
         <div class="egrid">${[0, 1].map(i => `<label>${esc(sname(g, s, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
         <div class="egrid">${sp.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
-        <p class="hint">${esc(t("m.editHint"))}</p>
-        <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("m.saveLock"))}</button></div>
+        <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
-    if (s.locked) return;
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
-    el.querySelector(".yes").onclick = () => mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1 && !x.sessions[i].locked) x.sessions.splice(i, 1); });
+    el.querySelector(".yes").onclick = () => mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
     el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
     el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
@@ -694,10 +689,9 @@ function renderArchive(g) {
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
       mutate(x => {
-        const tt = x.sessions.find(y => y.id === s.id); if (!tt || tt.locked) return;
+        const tt = x.sessions.find(y => y.id === s.id); if (!tt) return;
         Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
         Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);
-        tt.locked = true;
       });
     };
   });
@@ -831,25 +825,34 @@ $("undo").onclick = () => mutate(x => {
   }
   else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
 });
-const conf = $("confirm");
-$("reset").onclick = () => { conf.hidden = false; };
-$("cancel").onclick = () => { conf.hidden = true; };
 function newSession() {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
-    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores], locked: L.locked });
+    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] });
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
   });
-  conf.hidden = true;
   notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
-$("doReset").onclick = newSession;
-$("startNew").onclick = () => { newSession(); window.scrollTo({ top: 0, behavior: "smooth" }); };
-arm($("lockLive"), "stand.lock", "stand.lockSure", () => mutate(x => { x.live.locked = true; }));
+// Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op
+(() => {
+  const btn = $("reset"); let on = false, tm = null;
+  const off = () => { on = false; clearTimeout(tm); btn.textContent = t("stand.save"); $("saveMsg").textContent = ""; };
+  btn.onclick = () => {
+    const g = current(); if (!g) return;
+    const had = g.live.teamScores.some(v => v > 0) || g.players.some(p => g.live.scores[p.id] > 0);
+    if (!had) { off(); notice(t("saved.nothing")); return; }
+    if (!on) {
+      on = true; btn.textContent = t("save.ask");
+      $("saveMsg").textContent = t("save.warn", { a: tname(g, 0), x: g.live.teamScores[0], y: g.live.teamScores[1], b: tname(g, 1) });
+      tm = setTimeout(off, 5000); return;
+    }
+    off(); newSession(); window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+})();
 
 // ---------- Gegevens overzetten ----------
 const trBox = $("transfer"), trOut = $("exportBox"), trIn = $("importBox"), trMsg = $("transferMsg");
