@@ -154,12 +154,14 @@ async function initCloud() {
   if (!cfg || !cfg.apiKey) { renderAccount(); return; }
   cloud.loading = true; renderAccount();
   try {
+    // eerst de basis, daarna inloggen en database tegelijk laden (scheelt een rondje wachten)
     await loadScript(FB + "firebase-app-compat.js");
-    await loadScript(FB + "firebase-auth-compat.js");
-    await loadScript(FB + "firebase-firestore-compat.js");
+    await Promise.all([loadScript(FB + "firebase-auth-compat.js"), loadScript(FB + "firebase-firestore-compat.js")]);
     firebase.initializeApp(cfg);
     cloud.auth = firebase.auth();
     cloud.db = firebase.firestore();
+    // spellen ook op het apparaat bewaren, zodat ze na herladen meteen zichtbaar zijn
+    cloud.db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
     cloud.on = true; cloud.loading = false;
     cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: e.message })));
     cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
@@ -222,7 +224,7 @@ async function onAuth() {
     saveLocal(); watchCurrent(); render();
     return;
   }
-  notice("");
+  notice(""); render();
   cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
     .onSnapshot(qs => {
       qs.docs.forEach(d => {
@@ -668,7 +670,12 @@ $("claimBox").addEventListener("submit", e => {
 });
 async function saveCurrent() {
   const g = current(); if (!g || g.cloud) return;
-  if (!cloud.user) { cloud.saveTempOnLogin = true; needLogin("login.toSave"); return; }
+  if (!cloud.user) {
+    if (!cloud.on) { needLogin("login.toSave"); return; }
+    cloud.saveTempOnLogin = true;
+    login().then(() => { if (!cloud.user) cloud.saveTempOnLogin = false; });
+    return;
+  }
   try { await putOnline(g); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
   catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
 }
@@ -715,8 +722,9 @@ function renderRank(g) {
   const totalGames = done.reduce((n, s) => n + gamesPlayed(s), 0);
   const kpi = (n, k, mode) => `<div class="kpi" data-mode="${mode}"><b>${n}</b><span>${esc(t(k))}</span></div>`;
   const sessKey = done.length === 1 ? "kpi.session" : "kpi.sessions";
-  $("rankKpis").innerHTML = kpi(done.length, sessKey, "duo") + kpi(duoGames, "kpi.duoGames", "duo")
-    + kpi(done.length, sessKey, "spelers") + kpi(totalGames, "kpi.indivGames", "spelers");
+  // "beide": sessies, duo-games en individuele games naast elkaar
+  $("rankKpis").innerHTML = kpi(done.length, sessKey, "duo beide") + kpi(duoGames, "kpi.duoGames", "duo beide")
+    + kpi(done.length, sessKey, "spelers") + kpi(totalGames, "kpi.indivGames", "spelers beide");
 
   // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
   const table = (title, sub, label, cols, rows, sort, kind) => {
@@ -728,23 +736,28 @@ function renderRank(g) {
       const top = best && best.w > 0 && key(r) === key(best);
       return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
     }).join("");
-    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = kind;
+    const el = document.createElement("div"); el.className = "board wide " + (kind.startsWith("duo") ? "b-duo" : "b-spelers"); el.dataset.mode = kind;
     el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th>${cols.map(c => `<th>${c.title ? `<abbr title="${esc(t(c.title))}">${esc(t(c.label))}</abbr>` : esc(t(c.label))}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
   table(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"),
     [{ k: "p", label: "rank.sessions" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "d", label: "rank.d", title: "rank.dT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
-    Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo");
+    Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo beide");
   table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
     [{ k: "p", label: "rank.sessions" }, { k: "gp", label: "rank.played", title: "rank.playedT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
     g.players.map(p => { const won = gc[p.id]; return { name: p.name, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
-    (a, b) => b.w - a.w || a.l - b.l, "spelers");
+    (a, b) => b.w - a.w || a.l - b.l, "spelers beide");
   applyRankMode();
   $("winsHint").textContent = t("rank.hint") + (live ? t("rank.hintLive") : "");
 }
 const RKEY = "padel-rank-mode";
 function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
-function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board, #rankKpis .kpi").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
+function applyRankMode() {
+  const m = rankMode();
+  document.querySelectorAll("#wins .board, #rankKpis .kpi").forEach(b => { b.hidden = !b.dataset.mode.split(" ").includes(m); });
+  $("wins").classList.toggle("both", m === "beide");
+  $("rankKpis").classList.toggle("two", m !== "beide"); $("rankKpis").classList.toggle("three", m === "beide");
+}
 try { const saved = localStorage.getItem(RKEY); const r = saved && document.querySelector(`input[name="rankMode"][value="${saved}"]`); if (r) r.checked = true; } catch (e) {}
 document.querySelectorAll('input[name="rankMode"]').forEach(r => r.addEventListener("change", () => { applyRankMode(); try { localStorage.setItem(RKEY, rankMode()); } catch (e) {} }));
 

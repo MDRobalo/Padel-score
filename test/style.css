@@ -276,3 +276,11 @@ h1 .home{color:inherit;text-decoration:none}
 .gask button{padding:8px 12px;font-weight:600}
 .gask .danger{background:#c0392b;border-color:#c0392b;color:#fff}
 #acctMsg:empty{display:none}
+
+/* Ranglijst: keuze uit drie, en bij "Beide" duo's en spelers duidelijk van elkaar onderscheiden */
+#viewRank .seg{grid-template-columns:repeat(3,1fr)}
+.wins.both{gap:18px}
+.wins.both .board{border-left:6px solid var(--court)}
+.wins.both .board.b-spelers{border-left-color:#c98a1b}
+.wins.both .board.b-spelers caption{color:#b07512}
+.wins.both .board caption::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:currentColor;margin-right:8px;vertical-align:middle}

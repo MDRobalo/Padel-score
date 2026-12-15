@@ -9,8 +9,18 @@
 <meta name="robots" content="noindex">
 <title>Padel Games Teller (test)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<!-- Firebase vooraf ophalen, zodat inloggen sneller klaar staat -->
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://apis.google.com">
+<link rel="preconnect" href="https://identitytoolkit.googleapis.com">
+<link rel="preconnect" href="https://securetoken.googleapis.com">
+<link rel="preconnect" href="https://firestore.googleapis.com">
+<link rel="preconnect" href="https://padel-games-2ea64.firebaseapp.com">
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js">
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
+<link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612152228">
+<link rel="stylesheet" href="style.css?v=202612152234">
 </head>
 <body>
 <div class="wrap">
@@ -149,6 +159,7 @@
       <legend data-i18n="rank.of">Ranglijst van</legend>
       <label><input type="radio" name="rankMode" id="rankDuo" value="duo" checked><span data-i18n="rank.duos">Duo's</span></label>
       <label><input type="radio" name="rankMode" id="rankSpelers" value="spelers"><span data-i18n="rank.players">Spelers</span></label>
+      <label><input type="radio" name="rankMode" id="rankBeide" value="beide"><span data-i18n="rank.both">Beide</span></label>
     </fieldset>
     <div class="kpis two" id="rankKpis"></div>
     <div class="wins" id="wins"></div>
@@ -167,7 +178,7 @@
   </details>
 </div>
 <script src="firebase-config.js"></script>
-<script src="i18n.js?v=202612152228"></script>
-<script src="app.js?v=202612152228"></script>
+<script src="i18n.js?v=202612152234"></script>
+<script src="app.js?v=202612152234"></script>
 </body>
 </html>
