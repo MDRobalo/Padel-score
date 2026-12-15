@@ -567,16 +567,16 @@ function renderRank(g) {
   done.forEach(s => {
     const r = matchResult(s);
     // spelers: alle punten van de sessie samen zijn de gespeelde games; wat een speler zelf won is winst, de rest verlies
+    // alleen vastgezette sessies (met slotje) tellen mee voor de spelers
     const inS = s.duos.flatMap(d => d.members);
     const total = inS.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
-    inS.forEach(pid => { if (pid in gp) gp[pid] += total; });
+    if (s.locked) inS.forEach(pid => { if (pid in gp) { gp[pid] += total; pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; } });
     s.duos.forEach((d, i) => {
       const k = duoKey(d);
       const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
       const n = Number(s.teamScores[i]) || 0;
       e.p++; e.g += n; duoGames += n;
       if (r === -1) e.d++; else if (r === i) e.w++; else e.l++;
-      d.members.forEach(pid => { pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; });
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
