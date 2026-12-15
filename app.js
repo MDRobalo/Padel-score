@@ -382,7 +382,7 @@ function renderRank(g) {
     [tg[0] + tg[1], "teamgames totaal"],
   ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
 
-  const board = (title, label, rows) => {
+  const board = (title, label, rows, cols = ["Gesp", "Gespeeld", "Games"]) => {
     rows.sort((a, b) => b.w - a.w || b.d - a.d || a.l - b.l || b.g - a.g);
     const key = r => [r.w, r.d, r.l, r.g].join("|");
     const best = rows[0]; let pos = 0, prev = null;
@@ -392,12 +392,12 @@ function renderRank(g) {
       return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td><td><span class="n w">${r.w}</span></td><td><span class="n">${r.d}</span></td><td><span class="n">${r.l}</span></td><td><span class="n">${r.g}</span></td></tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide";
-    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th><abbr title="Gespeeld">Gesp</abbr></th><th><abbr title="Gewonnen">W</abbr></th><th><abbr title="Gelijk">G</abbr></th><th><abbr title="Verloren">V</abbr></th><th>Games</th></tr></thead><tbody>${body}</tbody></table>`;
+    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th><abbr title="${cols[1]}">${cols[0]}</abbr></th><th><abbr title="Gewonnen">W</abbr></th><th><abbr title="Gelijk">G</abbr></th><th><abbr title="Verloren">V</abbr></th><th>${cols[2]}</th></tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
   board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, ...tr[i], g: tg[i] })));
-  board("Spelers", "Speler", g.players.map(p => { const t = teamOf(g, p.id); const r = t > -1 ? tr[t] : { w: 0, d: 0, l: 0 }; return { name: p.name, p: done.length, ...r, g: gc[p.id] }; }));
-  $("winsHint").textContent = "Gesp = gespeeld, W = gewonnen, G = gelijk, V = verloren. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Spelers krijgen de uitslag van hun team. Games = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
+  board("Spelers", "Speler", g.players.map(p => { const t = teamOf(g, p.id); const r = t > -1 ? tr[t] : { w: 0, d: 0, l: 0 }; return { name: p.name, p: done.length, ...r, g: gc[p.id] }; }), ["Sessies", "Gespeelde sessies", "Wins"]);
+  $("winsHint").textContent = "Gesp/Sessies = gespeeld, W = gewonnen, G = gelijk, V = verloren, Wins (spelers) = gewonnen games. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Spelers krijgen de uitslag van hun team. Games = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
 }
 
 function winnersOf(g, s) {
