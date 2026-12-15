@@ -396,8 +396,19 @@ function renderRank(g) {
     w.appendChild(el);
   };
   board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, ...tr[i], g: tg[i] })));
-  board("Spelers", "Speler", g.players.map(p => { const t = teamOf(g, p.id); const r = t > -1 ? tr[t] : { w: 0, d: 0, l: 0 }; return { name: p.name, p: done.length, ...r, g: gc[p.id] }; }), ["Sessies", "Gespeelde sessies", "Wins"]);
-  $("winsHint").textContent = "Gesp/Sessies = gespeeld, W = gewonnen, G = gelijk, V = verloren, Wins (spelers) = gewonnen games. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Spelers krijgen de uitslag van hun team. Games = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
+  // spelers per sessie: meeste games wint (gedeeld bij gelijke stand), minste games verliest, de rest gelijk
+  const pr = {}; g.players.forEach(p => pr[p.id] = { w: 0, d: 0, l: 0 });
+  done.forEach(s => {
+    const v = g.players.map(p => Number(s.scores[p.id]) || 0), hi = Math.max(...v), lo = Math.min(...v);
+    g.players.forEach((p, i) => {
+      if (hi === lo) pr[p.id].d++;
+      else if (v[i] === hi) pr[p.id].w++;
+      else if (v[i] === lo) pr[p.id].l++;
+      else pr[p.id].d++;
+    });
+  });
+  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, p: done.length, ...pr[p.id], g: gc[p.id] })), ["Sessies", "Gespeelde sessies", "Wins"]);
+  $("winsHint").textContent = "Gesp/Sessies = gespeeld, W = gewonnen, G = gelijk, V = verloren, Wins (spelers) = gewonnen games. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Bij de spelers wint per sessie wie de meeste games heeft (gedeeld bij een gelijke stand), verliest wie de minste heeft en speelt de rest gelijk. Games en Wins = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
 }
 
 function winnersOf(g, s) {
