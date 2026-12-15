@@ -213,7 +213,9 @@ function renderAccount() {
   }
 }
 
+function syncMenu() { $("openGames").setAttribute("aria-expanded", String(!$("gamesPanel").hidden)); }
 function renderGames() {
+  syncMenu();
   const g = current();
   const list = Object.values(store.games).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const el = $("gameList");
@@ -221,7 +223,7 @@ function renderGames() {
       <span class="gn">${esc(x.name)}</span><span class="badge${x.cloud ? " on" : ""}">${x.cloud ? "Online" : "Dit apparaat"}</span>
       <span class="gp">${esc(tname(x, 0))} tegen ${esc(tname(x, 1))}</span></button>`).join("")
     : `<p class="hint">Nog geen spellen. Start een nieuw spel met je eigen namen.</p>`;
-  el.querySelectorAll(".gitem").forEach(b => b.onclick = () => { openGame(b.dataset.id); $("gamesPanel").hidden = true; });
+  el.querySelectorAll(".gitem").forEach(b => b.onclick = () => { openGame(b.dataset.id); $("gamesPanel").hidden = true; syncMenu(); });
 
   const canCloud = cloud.on && !!cloud.user;
   $("ngCloud").disabled = !canCloud; if (!canCloud) $("ngCloud").checked = false;
@@ -244,7 +246,6 @@ function renderGames() {
 function render() {
   const g = current();
   $("board").hidden = !g;
-  $("gameName").textContent = g ? g.name : "Padel";
   document.title = g ? g.name + " · Padel Games Teller" : "Padel Games Teller";
   renderGames();
   if (!g) { $("total").textContent = "0"; return; }
@@ -399,7 +400,7 @@ function ngTeamsText() {
   $("ngTeams").textContent = `Teams: ${a.join(" & ")} tegen ${b.join(" & ")}`;
   [...$("ngPartner").options].forEach(o => { o.textContent = n[+o.value]; });
 }
-function showNewGame() { $("gamesPanel").hidden = false; $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
+function showNewGame() { $("gamesPanel").hidden = false; syncMenu(); $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
 ngInputs().forEach(x => x.addEventListener("input", ngTeamsText));
 $("ngPartner").addEventListener("change", ngTeamsText);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
@@ -418,8 +419,8 @@ $("newGame").addEventListener("submit", async e => {
   openGame(g.id);
 });
 
-$("openGames").onclick = () => { const p = $("gamesPanel"); p.hidden = !p.hidden; if (!p.hidden) { renderGames(); p.scrollIntoView({ behavior: "smooth", block: "start" }); } };
-$("closeGames").onclick = () => { $("gamesPanel").hidden = true; };
+$("openGames").onclick = () => { const p = $("gamesPanel"); p.hidden = !p.hidden; $("openGames").setAttribute("aria-expanded", String(!p.hidden)); if (!p.hidden) { renderGames(); p.scrollIntoView({ behavior: "smooth", block: "start" }); } };
+$("closeGames").onclick = () => { $("gamesPanel").hidden = true; syncMenu(); };
 
 $("renameBtn").onclick = () => {
   const g = current(); if (!g) return;

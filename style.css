@@ -137,3 +137,6 @@ main{display:flex;flex-direction:column;gap:16px}
 .thisgame{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:14px}
 .sharelink{font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box}
 .bar button:disabled{opacity:.45;cursor:default}
+.hright{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.menubtn{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;background:var(--surface)}
+.menubtn[aria-expanded="true"]{background:var(--court);border-color:var(--court);color:#fff}
