@@ -196,3 +196,15 @@ h1 .home{color:inherit;text-decoration:none}
 .startintro p{margin:0;font-size:1.05rem}
 .panel.start #newGameBtn{padding:16px;font-size:1.1rem}
 .panel.start .gform{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+/* Wisselende duo's */
+.shead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.shead .section{margin:0}
+.duopick{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.duopick legend{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px;padding:0}
+.drow{display:grid;grid-template-columns:3.6em minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:center}
+.drow span{font-weight:600}
+.drow select,.duoform select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;min-width:0}
+.duoform{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px}
+#ngPlayers label{position:relative}
+.board[data-mode=duo] .who{font-size:1.05rem}
+.board .emptyrow{color:var(--muted);text-align:left;padding:14px}

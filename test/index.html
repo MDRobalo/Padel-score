@@ -35,15 +35,13 @@
     <form class="gform" id="newGame" hidden autocomplete="off">
       <h3>Nieuw spel</h3>
       <label class="full">Naam van het spel<input id="ngName" type="text" maxlength="40" placeholder="Bijvoorbeeld: Padel op dinsdag"></label>
-      <div class="egrid">
-        <label>Speler 1<input id="ngP1" type="text" maxlength="24" required></label>
-        <label>Speler 2<input id="ngP2" type="text" maxlength="24" required></label>
-        <label>Speler 3<input id="ngP3" type="text" maxlength="24" required></label>
-        <label>Speler 4<input id="ngP4" type="text" maxlength="24" required></label>
-      </div>
-      <label class="full"><span><span id="ngP1Label">Speler 1</span> speelt samen met</span>
-        <select id="ngPartner"><option value="1">Speler 2</option><option value="2">Speler 3</option><option value="3">Speler 4</option></select>
-      </label>
+      <div class="egrid" id="ngPlayers"></div>
+      <div class="bar"><button type="button" id="ngAddPlayer">+ Speler toevoegen</button></div>
+      <fieldset class="duopick">
+        <legend>Duo's van de eerste sessie</legend>
+        <div class="drow"><span>Duo 1</span><select id="ngD1a" aria-label="Duo 1, speler 1"></select><select id="ngD1b" aria-label="Duo 1, speler 2"></select></div>
+        <div class="drow"><span>Duo 2</span><select id="ngD2a" aria-label="Duo 2, speler 1"></select><select id="ngD2b" aria-label="Duo 2, speler 2"></select></div>
+      </fieldset>
       <p class="hint" id="ngTeams"></p>
       <label class="check" id="ngCloudRow"><input id="ngCloud" type="checkbox"> Online, zodat anderen met de link kunnen meedoen</label>
       <div class="ebar"><button type="button" id="ngCancel">Annuleren</button><button type="submit" class="esave">Spel starten</button></div>
@@ -53,7 +51,7 @@
     <div class="thisgame" id="thisGame" hidden>
       <h3>Dit spel</h3>
       <div class="bar" id="gameTools">
-        <button id="renameBtn" type="button">Namen aanpassen</button>
+        <button id="renameBtn" type="button">Spelers en namen</button>
         <button id="shareBtn" type="button">Deellink kopiëren</button>
         <button id="goOnline" type="button">Online zetten</button>
         <button id="deleteGame" type="button" class="danger-outline">Spel verwijderen</button>
@@ -63,7 +61,8 @@
       <form class="gform" id="renameForm" hidden autocomplete="off">
         <label class="full">Naam van het spel<input id="rnName" type="text" maxlength="40"></label>
         <div class="egrid" id="rnPlayers"></div>
-        <p class="hint">De teams en alle scores blijven hetzelfde, alleen de namen veranderen.</p>
+        <label class="full">Speler toevoegen<input id="rnNew" type="text" maxlength="24" placeholder="Naam van de nieuwe speler"></label>
+        <p class="hint">Alle scores blijven staan. Een nieuwe speler kun je daarna kiezen bij Duo's kiezen.</p>
         <div class="ebar"><button type="button" id="rnCancel">Annuleren</button><button type="submit" class="esave">Opslaan</button></div>
       </form>
       <p class="hint" id="toolMsg" role="status"></p>
@@ -86,10 +85,20 @@
   <!-- De stand -->
   <main id="board">
     <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Sla de sessie op om verder te spelen.</span><button id="startNew" type="button">Sessie opslaan</button></div>
-    <div class="section">Duo's</div>
+    <div class="shead"><span class="section">Duo's</span><button id="pickDuos" class="linkbtn" type="button">Duo's kiezen</button></div>
+    <form class="gform duoform" id="duoForm" hidden autocomplete="off">
+      <fieldset class="duopick">
+        <legend>Wie speelt er deze sessie samen?</legend>
+        <div class="drow"><span>Duo 1</span><select id="pdD1a" aria-label="Duo 1, speler 1"></select><select id="pdD1b" aria-label="Duo 1, speler 2"></select></div>
+        <div class="drow"><span>Duo 2</span><select id="pdD2a" aria-label="Duo 2, speler 1"></select><select id="pdD2b" aria-label="Duo 2, speler 2"></select></div>
+      </fieldset>
+      <p class="hint" id="pdMsg" role="status"></p>
+      <div class="ebar"><button type="button" id="pdCancel">Annuleren</button><button type="submit" class="esave">Duo's opslaan</button></div>
+    </form>
     <div class="teams" id="teams"></div>
     <div class="section">Individuele spelers</div>
     <div class="list" id="list"></div>
+    <p class="hint" id="benched" hidden></p>
     <div class="bar">
       <button id="undo" type="button">Laatste ongedaan maken</button>
       <button id="lockLive" type="button">Stand vastzetten</button>
