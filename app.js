@@ -385,6 +385,7 @@ function renderGames() {
 }
 function openGame(id) {
   if (!(store.games[id] || (temp && temp.id === id))) return;
+  if (store.currentId !== id && typeof saveDisarm === "function") saveDisarm();
   store.currentId = id; saveLocal(); menuOpen = false;
   watchCurrent(); go("stand"); render();
 }
@@ -563,6 +564,7 @@ function render() {
   });
 
   $("undo").disabled = L.history.length === 0;
+  saveRefresh(g);
   renderRank(g);
   renderArchive(g);
 }
@@ -837,22 +839,23 @@ function newSession() {
   });
   notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
-// Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op
-(() => {
-  const btn = $("reset"); let on = false, tm = null;
-  const off = () => { on = false; clearTimeout(tm); btn.textContent = t("stand.save"); $("saveMsg").textContent = ""; };
-  btn.onclick = () => {
-    const g = current(); if (!g) return;
-    const had = g.live.teamScores.some(v => v > 0) || g.players.some(p => g.live.scores[p.id] > 0);
-    if (!had) { off(); notice(t("saved.nothing")); return; }
-    if (!on) {
-      on = true; btn.textContent = t("save.ask");
-      $("saveMsg").textContent = t("save.warn", { a: tname(g, 0), x: g.live.teamScores[0], y: g.live.teamScores[1], b: tname(g, 1) });
-      tm = setTimeout(off, 5000); return;
-    }
-    off(); newSession(); window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-})();
+// Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op.
+// De vraag blijft staan tot je opslaat; scoor je ondertussen nog, dan wordt de getoonde eindstand bijgewerkt.
+let saveArmed = false;
+const hasScore = g => !!g && (g.live.teamScores.some(v => v > 0) || g.players.some(p => g.live.scores[p.id] > 0));
+function saveDisarm() { saveArmed = false; $("reset").textContent = t("stand.save"); $("saveMsg").textContent = ""; }
+function saveRefresh(g) {
+  if (!saveArmed) return;
+  if (!hasScore(g)) { saveDisarm(); return; }
+  $("reset").textContent = t("save.ask");
+  $("saveMsg").textContent = t("save.warn", { a: tname(g, 0), x: g.live.teamScores[0], y: g.live.teamScores[1], b: tname(g, 1) });
+}
+$("reset").onclick = () => {
+  const g = current(); if (!g) return;
+  if (!hasScore(g)) { saveDisarm(); notice(t("saved.nothing")); return; }
+  if (!saveArmed) { saveArmed = true; saveRefresh(g); return; }
+  saveDisarm(); newSession(); window.scrollTo({ top: 0, behavior: "smooth" });
+};
 
 // ---------- Gegevens overzetten ----------
 const trBox = $("transfer"), trOut = $("exportBox"), trIn = $("importBox"), trMsg = $("transferMsg");
