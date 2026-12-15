@@ -310,18 +310,21 @@ function renderAccount() {
 
 // ---------- Start / profiel ----------
 function myStats() {
-  const s0 = { p: 0, w: 0, d: 0, l: 0, games: 0, total: 0, linked: 0 };
+  // zelfde telling als de spelers-ranglijst: alle punten van een sessie = gespeelde games,
+  // eigen punten = gewonnen, de rest = verloren
+  const s0 = { p: 0, gp: 0, w: 0, l: 0, total: 0, linked: 0 };
   allGames().forEach(g => {
     s0.total++;
     const me = myPid(g); if (!me) return;
     s0.linked++;
     g.sessions.forEach(s => {
-      const i = s.duos.findIndex(d => d.members.includes(me)); if (i < 0) return;
-      const r = matchResult(s);
-      s0.p++; s0.games += Number(s.scores[me]) || 0;
-      if (r === -1) s0.d++; else if (r === i) s0.w++; else s0.l++;
+      const inS = s.duos.flatMap(d => d.members); if (!inS.includes(me)) return;
+      const total = inS.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
+      const own = Number(s.scores[me]) || 0;
+      s0.p++; s0.gp += Math.max(total, own); s0.w += own;
     });
   });
+  s0.l = Math.max(0, s0.gp - s0.w);
   return s0;
 }
 function renderStart() {
@@ -333,10 +336,10 @@ function renderStart() {
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
   $("profAvatar").textContent = name.trim().charAt(0).toUpperCase();
   const s = myStats();
-  $("myKpis").innerHTML = [[s.w, "kpi.won"], [s.d, "kpi.draw"], [s.l, "kpi.lost"], [s.p, "kpi.played"]]
+  $("myKpis").innerHTML = [[s.p, "kpi.played"], [s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim")
-    : t("note.stats", { games: nn(s.linked, "n.spel", "n.spellen"), won: nn(s.games, "n.game", "n.games") });
+    : t("note.stats", { games: nn(s.linked, "n.spel", "n.spellen") });
 }
 $("tryBtn").onclick = () => showNewGame();
 
@@ -521,10 +524,16 @@ function render() {
         if (pick && duoKey(x.live.duos[1 - i]) !== key) x.live.duos[i] = clone(pick);
       });
     };
-    d.querySelector(".plus").onclick = () => mutate(x => { if (x.live.locked) return; x.live.teamScores[i]++; x.live.history.push("team:" + i); });
+    // een game voor het duo telt ook voor beide spelers van dat duo
+    d.querySelector(".plus").onclick = () => mutate(x => {
+      if (x.live.locked) return;
+      x.live.teamScores[i]++; x.live.history.push("team:" + i);
+      x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
+    });
     d.querySelector(".minus").onclick = () => mutate(x => {
       if (x.live.locked || !(x.live.teamScores[i] > 0)) return;
       x.live.teamScores[i]--; const k = x.live.history.lastIndexOf("team:" + i); if (k > -1) x.live.history.splice(k, 1);
+      x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
     });
     tEl.appendChild(d);
     if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
@@ -567,10 +576,9 @@ function renderRank(g) {
   done.forEach(s => {
     const r = matchResult(s);
     // spelers: alle punten van de sessie samen zijn de gespeelde games; wat een speler zelf won is winst, de rest verlies
-    // alleen vastgezette sessies (met slotje) tellen mee voor de spelers
     const inS = s.duos.flatMap(d => d.members);
     const total = inS.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
-    if (s.locked) inS.forEach(pid => { if (pid in gp) { gp[pid] += total; pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; } });
+    inS.forEach(pid => { if (pid in gp) { gp[pid] += total; pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; } });
     s.duos.forEach((d, i) => {
       const k = duoKey(d);
       const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
@@ -789,7 +797,11 @@ $("shareBtn").onclick = () => {
 $("undo").onclick = () => mutate(x => {
   if (x.live.locked) return;
   const n = x.live.history.pop();
-  if (n && n.startsWith("team:")) { const i = +n.slice(5); if (x.live.teamScores[i] > 0) x.live.teamScores[i]--; }
+  if (n && n.startsWith("team:")) {
+    const i = +n.slice(5);
+    if (x.live.teamScores[i] > 0) x.live.teamScores[i]--;
+    x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
+  }
   else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
 });
 const conf = $("confirm");
