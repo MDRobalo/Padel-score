@@ -30,6 +30,12 @@ function applyStatic() {
 // ---------- Hulpjes ----------
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Leesbare spel-id voor de deellink: naam van het spel + 4 tekens, bijv. "vrijdag-padel-k3f9"
+const slug = s => (String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24).replace(/-+$/, "")) || "spel";
+const gameId = name => { const a = "abcdefghjkmnpqrstuvwxyz23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(4)).forEach(x => s += a[x % a.length]); return slug(name) + "-" + s; };
+const niceId = id => /^[a-z0-9-]{1,30}-[a-z0-9]{4}$/.test(id);
+const isOwn = g => !!g && (!g.cloud || (!!cloud.user && g.owner === cloud.user.uid));
 const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(n)).forEach(x => s += a[x % a.length]); return s; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const LKEY = "padel-test-v1";
@@ -58,7 +64,7 @@ function makeGame(name, names, duoIdx, meIdx) {
   if (meIdx != null && players[meIdx] && cloud.user) players[meIdx].uid = cloud.user.uid;
   const teams = duoIdx.map(pair => ({ members: pair.map(i => players[i].id) }));
   return {
-    id: rid(), name: (name || "").trim() || t("default.game"), cloud: false, owner: null, members: [],
+    id: gameId((name || "").trim() || t("default.game")), name: (name || "").trim() || t("default.game"), cloud: false, owner: null, members: [],
     players, teams,
     live: { duos: clone(teams.slice(0, 2)), scores: Object.fromEntries(players.map(p => [p.id, 0])), teamScores: [0, 0], history: [], locked: false },
     sessions: [], adjust: { players: {} }, created: Date.now(), updated: Date.now(),
@@ -172,6 +178,38 @@ async function login() {
   }
 }
 function logout() { cloud.auth.signOut(); }
+// Account verwijderen: eerst opnieuw bevestigen bij Google, dan je eigen spellen weg,
+// jezelf uit gedeelde spellen halen en tot slot het account zelf verwijderen.
+async function deleteAccount() {
+  const u = cloud.user; if (!u) return false;
+  const msg = m => { if ($("acctMsg")) $("acctMsg").textContent = m; };
+  try { await u.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider()); }
+  catch (e) {
+    if (e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) { msg(""); return false; }
+    msg(t("acct.fail", { msg: e.message })); return false;
+  }
+  msg(t("acct.busy"));
+  try {
+    if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
+    if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+    const qs = await cloud.db.collection("games").where("members", "array-contains", u.uid).get();
+    for (const d of qs.docs) {
+      const x = d.data();
+      if (x.owner === u.uid) await gref(d.id).delete();
+      else await gref(d.id).update({
+        members: firebase.firestore.FieldValue.arrayRemove(u.uid),
+        players: (x.players || []).map(p => { if (p.uid !== u.uid) return p; const c = { ...p }; delete c.uid; return c; }),
+      });
+    }
+    Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
+    if (!current()) store.currentId = null;
+    saveLocal();
+    await u.delete();
+  } catch (e) { msg(t("acct.fail", { msg: e.message })); return false; }
+  go("start"); render();
+  notice(t("acct.done"));
+  return true;
+}
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
@@ -187,7 +225,10 @@ async function onAuth() {
   notice("");
   cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
     .onSnapshot(qs => {
-      qs.docs.forEach(d => { if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true }); });
+      qs.docs.forEach(d => {
+        if (d.data().movedTo) { delete store.games[d.id]; return; }
+        if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true });
+      });
       saveLocal(); render();
     }, e => console.warn(e));
   await uploadPending();
@@ -202,6 +243,7 @@ async function uploadPending() {
     try {
       // staat dit spel al online (bijv. de oude hoofdcompetitie)? Dan wint de online versie en uploaden we niets.
       const snap = await gref(g.id).get();
+      if (snap.exists && snap.data().movedTo) { delete store.games[g.id]; if (temp && temp.id === g.id) temp = null; continue; }
       if (snap.exists) {
         if (!(snap.data().members || []).includes(cloud.user.uid)) await gref(g.id).update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
         store.games[g.id] = normalize({ ...(await gref(g.id).get()).data(), id: g.id, cloud: true });
@@ -223,6 +265,8 @@ function watchCurrent() {
   const id = g.id;
   cloud.unsubGame = gref(id).onSnapshot(snap => {
     if (!snap.exists) { notice(t("cloud.gone")); return; }
+    const to = snap.data().movedTo;
+    if (to) { delete store.games[id]; if (store.currentId === id) { store.currentId = null; saveLocal(); joinGame(to); } return; }
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     saveLocal(); render();
   }, e => notice(t("cloud.readFail", { msg: e.message })));
@@ -234,6 +278,7 @@ async function joinGame(id) {
     const ref = gref(id);
     const snap = await ref.get();
     if (!snap.exists) { notice(t("join.gone")); return; }
+    if (snap.data().movedTo) { joinGame(snap.data().movedTo); return; }
     if (!(snap.data().members || []).includes(cloud.user.uid)) await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     openGame(id);
@@ -324,9 +369,22 @@ function renderAccount() {
   if (cloud.loading) { a.innerHTML = `<button type="button" class="google big" disabled>${GOOGLE_G}${esc(t("login"))}</button>`; return; }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
-    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>`;
+    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>
+      <button type="button" class="danger-outline" id="delAcct">${esc(t("acct.delete"))}</button><p class="hint warnmsg" id="acctMsg" role="status"></p>`;
     a.querySelector("b").textContent = cloud.user.email || cloud.user.displayName || "Google";
     $("logoutBtn").onclick = logout;
+    let armed = false;
+    $("delAcct").onclick = async () => {
+      if (!armed) {
+        armed = true; $("delAcct").textContent = t("acct.ask");
+        const n = allGames().filter(g => g.cloud && g.owner === cloud.user.uid).length;
+        $("acctMsg").textContent = n ? t("acct.warn", { n: nn(n, "n.spel", "n.spellen") }) : t("acct.warn0");
+        return;
+      }
+      $("delAcct").disabled = true;
+      const ok = await deleteAccount();
+      if (!ok && $("delAcct")) { $("delAcct").disabled = false; armed = false; $("delAcct").textContent = t("acct.delete"); }
+    };
   } else {
     a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`;
     $("loginBtn").onclick = login;
@@ -362,8 +420,8 @@ function renderStart() {
   const s = myStats();
   $("myKpis").innerHTML = [[s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
-  $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim")
-    : t("note.stats", { games: nn(s.linked, "n.spel", "n.spellen") });
+  $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
+  $("myNote").hidden = !$("myNote").textContent;
 }
 $("tryBtn").onclick = () => showNewGame();
 
@@ -373,11 +431,22 @@ function renderGames() {
   const list = allGames().sort((a, b) => (b.updated || 0) - (a.updated || 0));
   $("gamesTitle").textContent = t(cloud.user ? "games.title" : "games.titleOut");
   const badge = x => x.cloud ? (cloud.user && x.owner === cloud.user.uid ? t("badge.mine") : t("badge.shared")) : t("badge.unsaved");
-  $("gameList").innerHTML = list.length ? list.map(x => `<button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
+  $("gameList").innerHTML = list.length ? list.map(x => `<div class="gwrap" data-id="${esc(x.id)}"><div class="grow"><button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
       <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
-      <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>`).join("")
+      <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>${isOwn(x) ? `<button type="button" class="trash gdel" aria-label="${esc(t("trash", { name: x.name }))}">${TRASH}</button>` : ""}</div>
+      <div class="gask" hidden><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
     : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
   $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
+  $("gameList").querySelectorAll(".gwrap").forEach(w => {
+    const del = w.querySelector(".gdel"); if (!del) return;
+    const ask = w.querySelector(".gask");
+    del.onclick = () => { ask.hidden = !ask.hidden; };
+    w.querySelector(".no").onclick = () => { ask.hidden = true; };
+    w.querySelector(".yes").onclick = async () => {
+      const x = store.games[w.dataset.id] || (temp && temp.id === w.dataset.id ? temp : null);
+      if (x) await deleteGame(x, m => notice(m));
+    };
+  });
   $("ngMeRow").hidden = !cloud.user;
   $("ngSaveInfo").textContent = cloud.user ? t("ng.savedOnline") : t("ng.loginWarn");
   $("ngSaveInfo").classList.toggle("warn", !cloud.user);
@@ -659,7 +728,9 @@ function winnersOf(g, s) {
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
-  $("matchesSum").textContent = n ? t("matches.sum", { n: nn(n, "n.session", "n.sessions") }) : t("matches.empty");
+  const own = isOwn(g);
+  $("matchesSum").textContent = (n ? t("matches.sum", { n: nn(n, "n.session", "n.sessions") }) : t("matches.empty"))
+    + (n && !own ? " " + t("m.ownerOnly", { name: g.ownerName || t("share.maker") }) : "");
   g.sessions.forEach(s => {
     const d = new Date(s.date);
     const day = d.toLocaleDateString(locale(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -668,7 +739,7 @@ function renderArchive(g) {
     const sp = g.players.filter(p => s.duos.some(x => x.members.includes(p.id)));
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
-    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div><span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span></div>
+    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
       <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
@@ -679,10 +750,11 @@ function renderArchive(g) {
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
+    if (!own) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
-    el.querySelector(".yes").onclick = () => mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
+    el.querySelector(".yes").onclick = () => isOwn(current()) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
     el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
     el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
@@ -690,7 +762,7 @@ function renderArchive(g) {
       const ts = {}, ps = {};
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
-      mutate(x => {
+      if (isOwn(current())) mutate(x => {
         const tt = x.sessions.find(y => y.id === s.id); if (!tt) return;
         Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
         Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);
@@ -786,9 +858,30 @@ $("renameForm").addEventListener("submit", e => {
   $("toolMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
 });
 
-$("shareBtn").onclick = () => {
-  const g = current(); if (!g || !g.cloud) return;
-  const url = location.origin + location.pathname + "#spel-" + g.id;
+// Oud spel met een lange, willekeurige id: de maker krijgt bij delen een nieuwe, leesbare id.
+// Het oude document blijft als verwijzing (movedTo) bestaan, zodat oude links blijven werken.
+async function shortenId(g) {
+  const old = g.id, u = cloud.user;
+  const snap = await gref(old).get(); if (!snap.exists) return g;
+  const data = snap.data(), members = data.members || [u.uid];
+  let id; do { id = gameId(data.name); } while ((await gref(id).get()).exists);
+  const copy = { ...data, members: [u.uid], updated: Date.now() };
+  await gref(id).set(copy);
+  if (members.length > 1) await gref(id).update({ members });
+  await gref(old).update({ movedTo: id, members: [u.uid] });
+  if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+  delete store.games[old];
+  store.games[id] = normalize({ ...copy, members, id, cloud: true });
+  if (store.currentId === old) store.currentId = id;
+  saveLocal(); watchCurrent(); render();
+  return store.games[id];
+}
+$("shareBtn").onclick = async () => {
+  let g = current(); if (!g || !g.cloud) return;
+  if (!niceId(g.id) && isOwn(g)) {
+    try { g = await shortenId(g); } catch (e) { $("toolMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
+  }
+  const url = location.origin + location.pathname + "#spel/" + g.id;
   const box = $("shareLink"); box.value = url; box.hidden = false;
   const done = () => { $("toolMsg").textContent = t("share.copied"); };
   const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = t("share.copyFail"); };
@@ -804,17 +897,24 @@ $("shareBtn").onclick = () => {
       tm = setTimeout(() => { on = false; btn.textContent = t("tools.delete"); $("toolMsg").textContent = ""; }, 5000); return;
     }
     clearTimeout(tm); on = false; btn.textContent = t("tools.delete");
-    if (g.cloud && (!cloud.user || g.owner !== cloud.user.uid)) { $("toolMsg").textContent = t("del.onlyOwner"); return; }
-    try { if (g.cloud) await gref(g.id).delete(); }
-    catch (e) { $("toolMsg").textContent = t("del.fail", { msg: e.message }); return; }
-    if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
-    if (temp && temp.id === g.id) temp = null; else delete store.games[g.id];
-    store.currentId = null; saveLocal(); menuOpen = false;
-    $("toolMsg").textContent = "";
-    go("spellen"); render();
-    notice(t("del.done", { name: g.name }));
+    await deleteGame(g, m => { $("toolMsg").textContent = m; });
   };
 })();
+// Spel verwijderen (alleen de maker); gebruikt door het menu en de prullenbak in Mijn spellen
+async function deleteGame(g, fail) {
+  if (!isOwn(g)) { fail(t("del.onlyOwner")); return false; }
+  try { if (g.cloud) await gref(g.id).delete(); }
+  catch (e) { fail(t("del.fail", { msg: e.message })); return false; }
+  const wasCur = store.currentId === g.id;
+  if (wasCur && cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+  if (temp && temp.id === g.id) temp = null; else delete store.games[g.id];
+  if (wasCur) store.currentId = null;
+  saveLocal(); menuOpen = false;
+  $("toolMsg").textContent = "";
+  go("spellen"); render();
+  notice(t("del.done", { name: g.name }));
+  return true;
+}
 
 // ---------- Knoppen van de stand ----------
 $("undo").onclick = () => mutate(x => {
@@ -880,7 +980,7 @@ arm($("doImport"), "tr.import", "stand.lockSure", async () => {
   if (d && d.app === "padel-score" && d.spel) g = normalize(clone(d.spel));
   else if (d && d.app === "padel-games" && d.live) g = fromV1(d.live, d.sessions, d.adjust);
   if (!g || g.players.length < 4) { trMsg.textContent = t("tr.bad"); return; }
-  g.id = rid(); g.cloud = false; g.owner = null; g.members = []; g.updated = Date.now();
+  g.id = gameId(g.name); g.cloud = false; g.owner = null; g.members = []; g.updated = Date.now();
   g.players.forEach(p => delete p.uid);
   if (cloud.user) { try { await putOnline(g); } catch (e) { temp = g; notice(t("cloud.saveFail", { msg: e.message })); } }
   else temp = g;
@@ -892,7 +992,7 @@ arm($("doImport"), "tr.import", "stand.lockSure", async () => {
 // ---------- Start ----------
 applyStatic();
 loadLocal();
-const m = location.hash.match(/^#spel-([A-Za-z0-9]{10,40})$/);
+const m = location.hash.match(/^#spel\/([a-z0-9-]{3,40})$/) || location.hash.match(/^#spel-([A-Za-z0-9]{10,40})$/);
 if (m) {
   if (store.games[m[1]] && store.games[m[1]].cloud) store.currentId = m[1];
   else cloud.pendingJoin = m[1];
