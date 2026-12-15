@@ -545,7 +545,7 @@ function showNewGame() {
 }
 $("ngAddPlayer").onclick = () => ngAddInput(true);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
-$("ngCancel").onclick = () => { $("newGame").hidden = true; $("newGameBtn").hidden = false; };
+$("ngCancel").onclick = () => { $("newGame").hidden = true; $("newGameBtn").hidden = false; go("start"); window.scrollTo({ top: 0 }); };
 $("newGame").addEventListener("submit", async e => {
   e.preventDefault();
   const raw = ngInputs().map(x => x.value.trim());
