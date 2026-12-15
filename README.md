@@ -4,8 +4,8 @@ Een eenvoudige web-app om bij padel bij te houden hoeveel games elke speler en e
 
 ## Functies
 
-- **Drie pagina's**: *Stand* (scoren), *Wedstrijden* (alle afgesloten wedstrijden) en *Ranglijst* (gespeeld, winst, gelijk, verlies en games per team en speler)
-- **Hoofdcompetitie Padel Games** met alle eerdere wedstrijden van Elmer, Johan, John en Michel staat standaard in de app (`seed.js`). Bij inloggen met Google wordt die automatisch online gezet, of doe je mee als hij al online staat.
+- **Drie pagina's**: *Stand* (scoren), *Sessies* (alle afgesloten sessies) en *Ranglijst* (gespeeld, winst, gelijk, verlies en games per team en speler)
+- **Hoofdcompetitie Padel Games** met alle eerdere sessies van Elmer, Johan, John en Michel staat standaard in de app (`seed.js`). Bij inloggen met Google wordt die automatisch online gezet, of doe je mee als hij al online staat.
 - **Spellen met je eigen namen**: start een nieuw spel, vul vier spelers in en kies wie met wie speelt. Je kunt meerdere spellen hebben en ertussen wisselen.
 - Namen later aanpassen, de scores blijven staan
 - Games tellen per team en per speler

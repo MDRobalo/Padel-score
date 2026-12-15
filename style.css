@@ -168,3 +168,10 @@ main{display:flex;flex-direction:column;gap:16px}
 .kpi b{font-size:1.7rem}
 .board caption small{display:block;font-family:var(--body);font-weight:400;font-size:.8rem;text-transform:none;letter-spacing:0;color:var(--muted);margin-top:2px}
 .past .row .rl{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;flex-basis:100%}
+/* Keuze duo's / spelers */
+.seg{border:0;margin:0;padding:4px;display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.seg legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.seg label{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px;border-radius:10px;font-weight:600;cursor:pointer}
+.seg input{width:18px;height:18px;margin:0;accent-color:#fff}
+.seg label:has(input:checked){background:var(--court);color:#fff}
+.seg label:has(input:focus-visible){outline:3px solid var(--court);outline-offset:2px}

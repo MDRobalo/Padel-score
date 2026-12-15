@@ -286,8 +286,9 @@ function renderGames() {
 }
 
 // ---------- Pagina's ----------
-const VIEWS = { stand: "board", wedstrijden: "viewMatches", ranglijst: "viewRank" };
-function currentView() { const h = location.hash.slice(1); return VIEWS[h] ? h : "stand"; }
+const VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
+const VIEW_ALIAS = { wedstrijden: "sessies" };
+function currentView() { let h = location.hash.slice(1); h = VIEW_ALIAS[h] || h; return VIEWS[h] ? h : "stand"; }
 function route() {
   const v = currentView(), g = current();
   Object.entries(VIEWS).forEach(([k, id]) => { $(id).hidden = !g || k !== v; });
@@ -307,7 +308,7 @@ function render() {
   const top = sorted.length ? sc[sorted[0].id] : 0;
   const leaders = P.filter(p => sc[p.id] === top && top > 0).map(p => p.id);
   $("total").textContent = P.reduce((s, p) => s + sc[p.id], 0);
-  $("whereHint").textContent = "Tik op + als een duo of speler een game wint. Klaar? Tik op Wedstrijd opslaan: de eindstand komt bij Wedstrijden en telt mee in de ranglijst. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
+  $("whereHint").textContent = "Tik op + als een duo of speler een game wint. Klaar? Tik op Sessie opslaan: de eindstand komt bij Sessies en telt mee in de ranglijst. " + (g.cloud ? "Dit spel wordt live gedeeld met iedereen die meedoet." : "Scores blijven bewaard op dit apparaat.");
 
   const list = $("list"); list.innerHTML = "";
   P.forEach(p => {
@@ -352,7 +353,7 @@ function render() {
   renderArchive(g);
 }
 
-// Uitslag van één wedstrijd (= afgesloten sessie): het team met de meeste teamgames wint
+// Uitslag van één sessie (= afgesloten sessie): het team met de meeste teamgames wint
 function matchResult(s) {
   const a = Number(s.teamScores[0]) || 0, b = Number(s.teamScores[1]) || 0;
   return a > b ? 0 : b > a ? 1 : -1; // -1 = gelijkspel
@@ -364,7 +365,7 @@ function renderRank(g) {
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
   const done = g.sessions;
-  // alleen de eindscores van opgeslagen wedstrijden (plus correcties); de lopende wedstrijd telt pas mee na opslaan
+  // alleen de eindscores van opgeslagen sessies (plus correcties); de lopende sessie telt pas mee na opslaan
   const gc = {}; g.players.forEach(p => gc[p.id] = 0); const tg = [0, 0];
   done.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
@@ -372,7 +373,7 @@ function renderRank(g) {
   const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
 
   $("rankKpis").innerHTML = [
-    [done.length, done.length === 1 ? "wedstrijd" : "wedstrijden"],
+    [done.length, done.length === 1 ? "sessie" : "sessies"],
     [tg[0] + tg[1], "duo-games"],
     [totalGames, "individuele games"],
   ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
@@ -388,7 +389,7 @@ function renderRank(g) {
       const tail = wdl ? `<td><span class="n w">${r.w}</span></td><td><span class="n">${r.l}</span></td>` : `<td><span class="n w">${r.g}</span></td>`;
       return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td>${tail}</tr>`;
     }).join("");
-    const el = document.createElement("div"); el.className = "board wide";
+    const el = document.createElement("div"); el.className = "board wide"; el.dataset.mode = wdl ? "duo" : "spelers";
     const htail = wdl ? `<th><abbr title="Gewonnen games">W</abbr></th><th><abbr title="Verloren games">V</abbr></th>` : `<th>Wins</th>`;
     el.innerHTML = `<table><caption>${title}<small>${sub}</small></caption><thead><tr><th>${label}</th><th>Sessies</th>${htail}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
@@ -396,8 +397,16 @@ function renderRank(g) {
   // team: W = gewonnen games, V = verloren games (= games van het andere duo)
   board("Duo's", "W = gewonnen games, V = verloren games als duo", "Duo", [0, 1].map(i => ({ name: tname(g, i), p: done.length, w: tg[i], l: tg[1 - i] })), true);
   board("Individuele spelers", "Wins = games die je zelf won", "Speler", g.players.map(p => ({ name: p.name, p: done.length, g: gc[p.id] })));
-  $("winsHint").textContent = "De ranglijst telt de eindscores van opgeslagen wedstrijden bij elkaar op. " + (live ? "De wedstrijd die nu loopt telt mee zodra je hem opslaat met Wedstrijd opslaan." : "Een nieuwe wedstrijd telt mee zodra je hem opslaat.");
+  applyRankMode();
+  $("winsHint").textContent = "De ranglijst telt de eindscores van opgeslagen sessies bij elkaar op. " + (live ? "De sessie die nu loopt telt mee zodra je hem opslaat met Sessie opslaan." : "Een nieuwe sessie telt mee zodra je hem opslaat.");
 }
+
+// Ranglijst: keuze tussen duo's en spelers
+const RKEY = "padel-rank-mode";
+function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
+function applyRankMode() { const m = rankMode(); document.querySelectorAll("#wins .board").forEach(b => { b.hidden = b.dataset.mode !== m; }); }
+try { const saved = localStorage.getItem(RKEY); const r = saved && document.querySelector(`input[name="rankMode"][value="${saved}"]`); if (r) r.checked = true; } catch (e) {}
+document.querySelectorAll('input[name="rankMode"]').forEach(r => r.addEventListener("change", () => { applyRankMode(); try { localStorage.setItem(RKEY, rankMode()); } catch (e) {} }));
 
 function winnersOf(g, s) {
   const ps = g.players.map(p => Number(s.scores[p.id]) || 0), ts = [0, 1].map(i => Number(s.teamScores[i]) || 0);
@@ -412,7 +421,7 @@ function winnersOf(g, s) {
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
-  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "wedstrijd" : "wedstrijden"}, nieuwste bovenaan. Een wedstrijd komt hier zodra je hem opslaat.` : "Nog geen wedstrijden. Een wedstrijd komt hier zodra je hem op de Stand-pagina opslaat met Wedstrijd opslaan.";
+  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "sessie" : "sessies"}, nieuwste bovenaan. Een sessie komt hier zodra je hem opslaat.` : "Nog geen sessies. Een sessie komt hier zodra je hem op de Stand-pagina opslaat met Sessie opslaan.";
   g.sessions.forEach(s => {
     const d = new Date(s.date);
     const day = d.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -565,7 +574,7 @@ function newSession() {
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
   });
   conf.hidden = true;
-  notice(had ? "Wedstrijd opgeslagen. Je vindt hem bij Wedstrijden en hij telt mee in de ranglijst." : "Er stond nog niets op de stand, dus er is niets opgeslagen.");
+  notice(had ? "Sessie opgeslagen. Je vindt hem bij Sessies en hij telt mee in de ranglijst." : "Er stond nog niets op de stand, dus er is niets opgeslagen.");
 }
 $("doReset").onclick = newSession;
 $("startNew").onclick = () => { newSession(); window.scrollTo({ top: 0, behavior: "smooth" }); };

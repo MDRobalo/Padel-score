@@ -26,7 +26,7 @@
 
   <nav class="tabs" aria-label="Pagina's">
     <a href="#stand" data-view="stand">Stand</a>
-    <a href="#wedstrijden" data-view="wedstrijden">Wedstrijden</a>
+    <a href="#sessies" data-view="sessies">Sessies</a>
     <a href="#ranglijst" data-view="ranglijst">Ranglijst</a>
   </nav>
 
@@ -79,7 +79,7 @@
 
   <!-- De stand -->
   <main id="board">
-    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Sla de wedstrijd op om verder te spelen.</span><button id="startNew" type="button">Wedstrijd opslaan</button></div>
+    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Sla de sessie op om verder te spelen.</span><button id="startNew" type="button">Sessie opslaan</button></div>
     <div class="section">Duo's</div>
     <div class="teams" id="teams"></div>
     <div class="section">Individuele spelers</div>
@@ -87,10 +87,10 @@
     <div class="bar">
       <button id="undo" type="button">Laatste ongedaan maken</button>
       <button id="lockLive" type="button">Stand vastzetten</button>
-      <button id="reset" type="button" class="primary">Wedstrijd opslaan</button>
+      <button id="reset" type="button" class="primary">Sessie opslaan</button>
     </div>
     <div class="confirm" id="confirm" hidden>
-      <p class="hint">De eindstand wordt met de datum van vandaag opgeslagen bij Wedstrijden en opgeteld bij de ranglijst. Daarna begint een nieuwe wedstrijd op 0.</p>
+      <p class="hint">De eindstand wordt met de datum van vandaag opgeslagen bij Sessies en opgeteld bij de ranglijst. Daarna begint een nieuwe sessie op 0.</p>
       <div class="bar">
         <button id="cancel" type="button">Annuleren</button>
         <button id="doReset" type="button" class="primary">Opslaan</button>
@@ -100,7 +100,7 @@
   </main>
 
   <section class="view" id="viewMatches" hidden aria-labelledby="matchesTitle">
-    <h2 class="vtitle" id="matchesTitle">Wedstrijden</h2>
+    <h2 class="vtitle" id="matchesTitle">Sessies</h2>
     <p class="vsum" id="matchesSum"></p>
     <div class="archive" id="archive"></div>
   </section>
@@ -108,6 +108,11 @@
   <section class="view" id="viewRank" hidden aria-labelledby="rankTitle">
     <h2 class="vtitle" id="rankTitle">Ranglijst</h2>
     <div class="kpis" id="rankKpis"></div>
+    <fieldset class="seg">
+      <legend>Ranglijst van</legend>
+      <label><input type="radio" name="rankMode" id="rankDuo" value="duo" checked><span>Duo's</span></label>
+      <label><input type="radio" name="rankMode" id="rankSpelers" value="spelers"><span>Spelers</span></label>
+    </fieldset>
     <div class="wins" id="wins"></div>
     <p class="hint" id="winsHint"></p>
   </section>
