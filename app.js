@@ -237,7 +237,10 @@ async function onAuth() {
 }
 // Na inloggen: tijdelijke en nog niet opgeslagen spellen online zetten
 async function uploadPending() {
-  const pending = allGames().filter(g => !g.cloud);
+  // Een open, niet-opgeslagen spel gaat alleen online als je zelf op "Inloggen en opslaan" tikte;
+  // anders blijft het open staan en kies je zelf of je het opslaat of weggooit.
+  const keepTemp = !cloud.saveTempOnLogin; cloud.saveTempOnLogin = false;
+  const pending = allGames().filter(g => !g.cloud && !(keepTemp && temp && g.id === temp.id));
   const done = [];
   for (const g of pending) {
     try {
@@ -329,6 +332,13 @@ function route() {
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
   $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
+  if (!$("unsavedBox").hidden) {
+    // niet ingelogd: inloggen en opslaan; wel ingelogd (spel stond al open): zelf kiezen tussen opslaan en weggooien
+    $("unsavedText").textContent = t(cloud.user ? "unsaved.bannerIn" : "unsaved.banner");
+    $("unsavedLogin").textContent = t(cloud.user ? "unsaved.save" : "unsaved.login");
+    $("unsavedDiscard").hidden = !cloud.user;
+    if (!discardArmed) $("unsavedDiscard").textContent = t("unsaved.discard");
+  }
   document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
   // gegevens overzetten: alleen voor wie het spel heeft gemaakt
   $("transfer").hidden = v !== "stand" || !(g && g.cloud && cloud.user && g.owner === cloud.user.uid);
@@ -649,11 +659,21 @@ $("claimBox").addEventListener("submit", e => {
 });
 async function saveCurrent() {
   const g = current(); if (!g || g.cloud) return;
-  if (!cloud.user) { needLogin("login.toSave"); return; }
+  if (!cloud.user) { cloud.saveTempOnLogin = true; needLogin("login.toSave"); return; }
   try { await putOnline(g); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
   catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
 }
 $("unsavedLogin").onclick = saveCurrent;
+// Niet-opgeslagen spel weggooien (na inloggen), met bevestiging
+var discardArmed = false;
+$("unsavedDiscard").onclick = () => {
+  const g = current(); if (!g || g.cloud) return;
+  if (!discardArmed) { discardArmed = true; $("unsavedDiscard").textContent = t("unsaved.discardAsk"); return; }
+  discardArmed = false;
+  if (temp && temp.id === g.id) temp = null; else delete store.games[g.id];
+  store.currentId = null; saveLocal(); go("spellen"); render();
+  notice(t("unsaved.discarded", { name: g.name }));
+};
 $("saveBtn").onclick = saveCurrent;
 
 // ---------- Ranglijst ----------
