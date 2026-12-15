@@ -14,44 +14,47 @@
 </head>
 <body>
 <div class="wrap">
-  <p class="testbanner">Testversie. Gegevens hier staan los van de gewone app.</p>
+  <p class="testbanner" data-i18n="test.banner">Testversie. Gegevens hier staan los van de gewone app.</p>
   <header>
     <h1><a href="#start" class="home">Padel<br>Games</a></h1>
-    <button id="openMenu" class="menubtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="menuPanel" title="Menu"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+    <div class="hbtns">
+      <button id="langBtn" class="langbtn" type="button" data-i18n="lang.switch" data-i18n-aria="lang.switchLabel">EN</button>
+      <button id="openMenu" class="menubtn" type="button" data-i18n-aria="menu" aria-expanded="false" aria-controls="menuPanel"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg></button>
+    </div>
   </header>
 
   <!-- Menu -->
   <section class="panel" id="menuPanel" hidden aria-labelledby="menuTitle">
     <div class="phead">
-      <h2 id="menuTitle">Menu</h2>
-      <button id="closeMenu" class="linkbtn" type="button">Sluiten</button>
+      <h2 id="menuTitle" data-i18n="menu">Menu</h2>
+      <button id="closeMenu" class="linkbtn" type="button" data-i18n="menu.close">Sluiten</button>
     </div>
-    <nav class="menulinks" aria-label="Hoofdmenu">
-      <a href="#start">Profiel</a>
-      <a href="#spellen">Mijn spellen</a>
+    <nav class="menulinks" data-i18n-aria="menu">
+      <a href="#start" data-i18n="menu.profile">Profiel</a>
+      <a href="#spellen" data-i18n="menu.games">Mijn spellen</a>
     </nav>
     <div class="thisgame" id="thisGame" hidden>
-      <h3 id="thisGameTitle">Dit spel</h3>
+      <h3 id="thisGameTitle"></h3>
       <div class="bar" id="gameTools">
-        <button id="renameBtn" type="button">Spelers en duo's</button>
-        <button id="shareBtn" type="button">Deellink kopiëren</button>
-        <button id="goOnline" type="button">Online zetten</button>
-        <button id="deleteGame" type="button" class="danger-outline">Spel verwijderen</button>
+        <button id="renameBtn" type="button" data-i18n="tools.players">Spelers en duo's</button>
+        <button id="shareBtn" type="button" data-i18n="tools.share">Deellink kopiëren</button>
+        <button id="saveBtn" type="button" class="primary" data-i18n="tools.save">Inloggen en opslaan</button>
+        <button id="deleteGame" type="button" class="danger-outline" data-i18n="tools.delete">Spel verwijderen</button>
       </div>
       <p class="hint" id="shareInfo"></p>
-      <input id="shareLink" class="sharelink" type="text" readonly hidden aria-label="Deellink">
+      <input id="shareLink" class="sharelink" type="text" readonly hidden data-i18n-aria="tools.share">
       <form class="gform" id="renameForm" hidden autocomplete="off">
-        <label class="full">Naam van het spel<input id="rnName" type="text" maxlength="40"></label>
+        <label class="full"><span data-i18n="rn.name">Naam van het spel</span><input id="rnName" type="text" maxlength="40"></label>
         <div class="egrid" id="rnPlayers"></div>
-        <div class="bar"><button type="button" id="rnAdd">+ Nieuwe speler</button></div>
+        <div class="bar"><button type="button" id="rnAdd" data-i18n="rn.add">+ Nieuwe speler</button></div>
         <fieldset class="duopick">
-          <legend>Duo's</legend>
+          <legend data-i18n="rn.duos">Duo's</legend>
           <div id="rnDuos"></div>
         </fieldset>
         <p class="hint" id="rnLeft"></p>
-        <label class="full" id="rnMeRow" hidden>Jij bent<select id="rnMe"></select></label>
-        <p class="hint">Alle scores blijven staan.</p>
-        <div class="ebar"><button type="button" id="rnCancel">Annuleren</button><button type="submit" class="esave">Opslaan</button></div>
+        <label class="full" id="rnMeRow" hidden><span data-i18n="rn.me">Jij bent</span><select id="rnMe"></select></label>
+        <p class="hint" data-i18n="rn.keep">Alle scores blijven staan.</p>
+        <div class="ebar"><button type="button" id="rnCancel" data-i18n="cancel">Annuleren</button><button type="submit" class="esave" data-i18n="save">Opslaan</button></div>
       </form>
       <p class="hint" id="toolMsg" role="status"></p>
     </div>
@@ -64,122 +67,116 @@
     <div class="profile" id="profileIn" hidden>
       <div class="phello">
         <span class="avatar" id="profAvatar" aria-hidden="true"></span>
-        <div><p class="eyebrow">Profiel</p><h2 class="vtitle" id="startTitle">Hoi, <span id="profName"></span></h2></div>
+        <div><p class="eyebrow" data-i18n="start.profile">Profiel</p><h2 class="vtitle" id="startTitle"></h2></div>
       </div>
       <div class="kpis four" id="myKpis"></div>
       <p class="hint" id="myNote"></p>
-      <a class="btn primary big" href="#spellen">Mijn spellen</a>
+      <a class="btn primary big" href="#spellen" data-i18n="start.myGames">Mijn spellen</a>
     </div>
     <div class="profile" id="profileOut" hidden>
-      <h2 class="vtitle">Welkom</h2>
-      <p class="lead">Houd de stand bij van jullie padelsessies. Log in met Google om je spellen en de spellen die met je gedeeld zijn op te halen, en om je eigen resultaten te zien.</p>
-      <div class="bar">
-        <a class="btn primary big" href="#spellen" id="startNewLink">+ Nieuw spel starten</a>
-      </div>
-      <a class="linkbtn" href="#spellen" id="localGamesLink">Spellen op dit apparaat</a>
+      <h2 class="vtitle" data-i18n="start.welcome">Welkom</h2>
+      <p class="lead" data-i18n="start.lead"></p>
     </div>
-    <div class="acct">
-      <h3>Account</h3>
+    <div class="acct" id="acctBox">
+      <h3 data-i18n="account">Account</h3>
       <div class="account" id="account"></div>
+    </div>
+    <div class="profile" id="tryBox" hidden>
+      <button type="button" class="btn big" id="tryBtn" data-i18n="start.tryOut">+ Spel starten zonder op te slaan</button>
+      <p class="hint" data-i18n="start.tryHint"></p>
     </div>
   </section>
 
   <!-- Mijn spellen -->
   <section class="view" id="viewGames" hidden aria-labelledby="gamesTitle">
-    <h2 class="vtitle" id="gamesTitle">Mijn spellen</h2>
+    <h2 class="vtitle" id="gamesTitle"></h2>
     <div class="glist" id="gameList"></div>
-    <div class="bar"><button id="newGameBtn" type="button" class="primary">+ Nieuw spel starten</button></div>
+    <div class="bar"><button id="newGameBtn" type="button" class="primary" data-i18n="games.new">+ Nieuw spel starten</button></div>
 
     <form class="gform card" id="newGame" hidden autocomplete="off">
-      <h3>Nieuw spel</h3>
-      <label class="full">Naam van het spel<input id="ngName" type="text" maxlength="40" placeholder="Bijvoorbeeld: Padel op dinsdag"></label>
+      <h3 data-i18n="ng.title">Nieuw spel</h3>
+      <label class="full"><span data-i18n="ng.name">Naam van het spel</span><input id="ngName" type="text" maxlength="40" data-i18n-ph="ng.namePh"></label>
       <div class="egrid" id="ngPlayers"></div>
-      <div class="bar"><button type="button" id="ngAddPlayer">+ Speler toevoegen</button></div>
+      <div class="bar"><button type="button" id="ngAddPlayer" data-i18n="ng.addPlayer">+ Speler toevoegen</button></div>
       <fieldset class="duopick">
-        <legend>Duo's</legend>
+        <legend data-i18n="ng.duos">Duo's</legend>
         <div id="ngDuos"></div>
       </fieldset>
       <p class="hint" id="ngTeams"></p>
-      <label class="full" id="ngMeRow" hidden>Jij bent<select id="ngMe"></select></label>
-      <label class="check" id="ngCloudRow"><input id="ngCloud" type="checkbox"> Online, zodat anderen met de link kunnen meedoen</label>
-      <div class="ebar"><button type="button" id="ngCancel">Annuleren</button><button type="submit" class="esave">Spel starten</button></div>
+      <label class="full" id="ngMeRow" hidden><span data-i18n="ng.me">Jij bent</span><select id="ngMe"></select></label>
+      <p class="hint" id="ngSaveInfo"></p>
+      <div class="ebar"><button type="button" id="ngCancel" data-i18n="cancel">Annuleren</button><button type="submit" class="esave" id="ngSubmit" data-i18n="ng.start">Spel starten</button></div>
       <p class="hint" id="ngMsg" role="status"></p>
     </form>
   </section>
 
-  <nav class="tabs" id="tabs" aria-label="Pagina's van dit spel" hidden>
-    <a href="#stand" data-view="stand">Stand</a>
-    <a href="#sessies" data-view="sessies">Sessies</a>
-    <a href="#ranglijst" data-view="ranglijst">Ranglijst</a>
+  <nav class="tabs" id="tabs" data-i18n-aria="tabs.label" hidden>
+    <a href="#stand" data-view="stand" data-i18n="tab.stand">Stand</a>
+    <a href="#sessies" data-view="sessies" data-i18n="tab.sessions">Sessies</a>
+    <a href="#ranglijst" data-view="ranglijst" data-i18n="tab.rank">Ranglijst</a>
   </nav>
   <p class="gamename" id="gameName" hidden></p>
 
   <!-- De stand -->
   <main id="board" hidden>
+    <div class="unsaved" id="unsavedBox" hidden><span data-i18n="unsaved.banner"></span><button type="button" id="unsavedLogin" class="primary" data-i18n="unsaved.login">Inloggen en opslaan</button></div>
     <form class="claim" id="claimBox" hidden autocomplete="off">
-      <span>Wie ben jij in dit spel? Dan tellen jouw resultaten mee op je profiel.</span>
-      <div class="claimrow"><select id="claimSel" aria-label="Kies jezelf"></select><button type="submit" class="primary">Dit ben ik</button></div>
+      <span data-i18n="claim.q"></span>
+      <div class="claimrow"><select id="claimSel" data-i18n-aria="claim.label"></select><button type="submit" class="primary" data-i18n="claim.btn">Dit ben ik</button></div>
     </form>
-    <div class="lockbanner" id="liveLock" hidden><span>🔒 Deze stand is vastgezet. Sla de sessie op om verder te spelen.</span><button id="startNew" type="button">Sessie opslaan</button></div>
-    <div class="shead"><span class="section">Duo's deze sessie</span><button id="pickDuos" class="linkbtn" type="button">Duo's kiezen</button></div>
-    <form class="gform duoform" id="duoForm" hidden autocomplete="off">
-      <fieldset class="duopick">
-        <legend>Welke duo's spelen deze sessie?</legend>
-        <div class="drow two"><span>Duo 1</span><select id="pdA" aria-label="Eerste duo"></select></div>
-        <div class="drow two"><span>Duo 2</span><select id="pdB" aria-label="Tweede duo"></select></div>
-      </fieldset>
-      <p class="hint" id="pdMsg" role="status"></p>
-      <div class="ebar"><button type="button" id="pdCancel">Annuleren</button><button type="submit" class="esave">Duo's opslaan</button></div>
-    </form>
+    <div class="lockbanner" id="liveLock" hidden><span data-i18n="lock.banner"></span><button id="startNew" type="button" data-i18n="lock.btn">Sessie opslaan</button></div>
+    <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
+    <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
     <div class="teams" id="teams"></div>
-    <div class="section">Individuele spelers</div>
+    <div class="section" data-i18n="stand.players">Individuele spelers</div>
     <div class="list" id="list"></div>
     <p class="hint" id="benched" hidden></p>
     <div class="bar">
-      <button id="undo" type="button">Laatste ongedaan maken</button>
+      <button id="undo" type="button" data-i18n="stand.undo">Laatste ongedaan maken</button>
       <button id="lockLive" type="button">Stand vastzetten</button>
-      <button id="reset" type="button" class="primary">Sessie opslaan</button>
+      <button id="reset" type="button" class="primary" data-i18n="stand.save">Sessie opslaan</button>
     </div>
     <div class="confirm" id="confirm" hidden>
-      <p class="hint">De eindstand wordt met de datum van vandaag opgeslagen bij Sessies en opgeteld bij de ranglijst. Daarna begint een nieuwe sessie op 0.</p>
+      <p class="hint" data-i18n="stand.confirm"></p>
       <div class="bar">
-        <button id="cancel" type="button">Annuleren</button>
-        <button id="doReset" type="button" class="primary">Opslaan</button>
+        <button id="cancel" type="button" data-i18n="cancel">Annuleren</button>
+        <button id="doReset" type="button" class="primary" data-i18n="save">Opslaan</button>
       </div>
     </div>
     <p class="hint" id="whereHint"></p>
   </main>
 
   <section class="view" id="viewMatches" hidden aria-labelledby="matchesTitle">
-    <h2 class="vtitle" id="matchesTitle">Sessies</h2>
+    <h2 class="vtitle" id="matchesTitle" data-i18n="matches.title">Sessies</h2>
     <p class="vsum" id="matchesSum"></p>
     <div class="archive" id="archive"></div>
   </section>
 
   <section class="view" id="viewRank" hidden aria-labelledby="rankTitle">
-    <h2 class="vtitle" id="rankTitle">Ranglijst</h2>
+    <h2 class="vtitle" id="rankTitle" data-i18n="rank.title">Ranglijst</h2>
     <div class="kpis" id="rankKpis"></div>
     <fieldset class="seg">
-      <legend>Ranglijst van</legend>
-      <label><input type="radio" name="rankMode" id="rankDuo" value="duo" checked><span>Duo's</span></label>
-      <label><input type="radio" name="rankMode" id="rankSpelers" value="spelers"><span>Spelers</span></label>
+      <legend data-i18n="rank.of">Ranglijst van</legend>
+      <label><input type="radio" name="rankMode" id="rankDuo" value="duo" checked><span data-i18n="rank.duos">Duo's</span></label>
+      <label><input type="radio" name="rankMode" id="rankSpelers" value="spelers"><span data-i18n="rank.players">Spelers</span></label>
     </fieldset>
     <div class="wins" id="wins"></div>
     <p class="hint" id="winsHint"></p>
   </section>
 
   <details class="transfer" id="transfer" hidden>
-    <summary>Gegevens overzetten naar een ander apparaat</summary>
-    <p class="hint">Kopieer de code van dit spel en plak hem in het scorebord op het andere apparaat of de andere website.</p>
-    <textarea id="exportBox" readonly rows="3" aria-label="Code om over te zetten"></textarea>
-    <div class="bar"><button id="copyExport" type="button">Code kopiëren</button></div>
-    <p class="hint">Of plak hier een code. Dat maakt er een nieuw spel van, je huidige spellen blijven staan. Codes van het scorebord op claude.ai werken ook.</p>
-    <textarea id="importBox" rows="3" placeholder="Plak hier de code" aria-label="Code plakken"></textarea>
+    <summary data-i18n="tr.summary">Gegevens overzetten naar een ander apparaat</summary>
+    <p class="hint" data-i18n="tr.exportHint"></p>
+    <textarea id="exportBox" readonly rows="3" data-i18n-aria="tr.exportLabel"></textarea>
+    <div class="bar"><button id="copyExport" type="button" data-i18n="tr.copy">Code kopiëren</button></div>
+    <p class="hint" data-i18n="tr.importHint"></p>
+    <textarea id="importBox" rows="3" data-i18n-ph="tr.importPh" data-i18n-aria="tr.importLabel"></textarea>
     <div class="bar"><button id="doImport" type="button">Importeren</button></div>
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
 <script src="firebase-config.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
