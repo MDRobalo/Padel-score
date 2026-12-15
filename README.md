@@ -4,6 +4,8 @@ Een eenvoudige web-app om bij padel bij te houden hoeveel games elke speler en e
 
 ## Functies
 
+- **Drie pagina's**: *Stand* (scoren), *Wedstrijden* (alle afgesloten wedstrijden) en *Ranglijst* (gespeeld, winst, gelijk, verlies en games per team en speler)
+- **Hoofdcompetitie Padel Games** met alle eerdere wedstrijden van Elmer, Johan, John en Michel staat standaard in de app (`seed.js`). Bij inloggen met Google wordt die automatisch online gezet, of doe je mee als hij al online staat.
 - **Spellen met je eigen namen**: start een nieuw spel, vul vier spelers in en kies wie met wie speelt. Je kunt meerdere spellen hebben en ertussen wisselen.
 - Namen later aanpassen, de scores blijven staan
 - Games tellen per team en per speler
@@ -37,6 +39,10 @@ Dit doe je één keer. Het is gratis (Firebase Spark-abonnement).
 
 De gegevens in `firebase-config.js` zijn niet geheim: ze staan in elke Firebase-website. De beveiliging zit in de regels: alleen ingelogde mensen met de link kunnen een spel openen, alleen deelnemers kunnen scoren en alleen de maker kan het spel verwijderen.
 
+### Hoofdcompetitie
+
+De eerste die inlogt nadat de site online staat, zet de hoofdcompetitie in de database en wordt eigenaar. Iedereen die daarna inlogt doet automatisch mee en kan scoren.
+
 ### Delen
 
 1. Log in met Google en start een nieuw spel met *Online* aangevinkt, of open **Spellen en namen** → **Online zetten** voor een bestaand spel.
@@ -49,4 +55,5 @@ De gegevens in `firebase-config.js` zijn niet geheim: ze staan in elke Firebase-
 - `style.css`: de opmaak
 - `app.js`: de logica
 - `firebase-config.js`: Firebase-instellingen (leeg = alleen op dit apparaat)
+- `seed.js`: de standaardgegevens van de hoofdcompetitie
 - `firestore.rules`: beveiligingsregels voor de online spellen

@@ -24,6 +24,12 @@
   <div class="account" id="account"></div>
   <p class="notice" id="notice" hidden></p>
 
+  <nav class="tabs" aria-label="Pagina's">
+    <a href="#stand" data-view="stand">Stand</a>
+    <a href="#wedstrijden" data-view="wedstrijden">Wedstrijden</a>
+    <a href="#ranglijst" data-view="ranglijst">Ranglijst</a>
+  </nav>
+
   <!-- Spellen: wisselen, nieuw spel, namen, delen -->
   <section class="panel" id="gamesPanel" hidden aria-labelledby="gamesTitle">
     <div class="phead">
@@ -91,12 +97,20 @@
       </div>
     </div>
     <p class="hint" id="whereHint">Tik op + als een speler een game wint.</p>
-    <div class="section" id="winsTitle" hidden>Ranglijst</div>
-    <div class="wins" id="wins"></div>
-    <p class="hint" id="winsHint" hidden></p>
-    <div class="section" id="archiveTitle" hidden>Eerdere sessies</div>
-    <div class="archive" id="archive"></div>
   </main>
+
+  <section class="view" id="viewMatches" hidden aria-labelledby="matchesTitle">
+    <h2 class="vtitle" id="matchesTitle">Wedstrijden</h2>
+    <p class="vsum" id="matchesSum"></p>
+    <div class="archive" id="archive"></div>
+  </section>
+
+  <section class="view" id="viewRank" hidden aria-labelledby="rankTitle">
+    <h2 class="vtitle" id="rankTitle">Ranglijst</h2>
+    <div class="kpis" id="rankKpis"></div>
+    <div class="wins" id="wins"></div>
+    <p class="hint" id="winsHint"></p>
+  </section>
 
   <details class="transfer" id="transfer">
     <summary>Gegevens overzetten naar een ander apparaat</summary>
@@ -110,6 +124,7 @@
   </details>
 </div>
 <script src="firebase-config.js"></script>
+<script src="seed.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

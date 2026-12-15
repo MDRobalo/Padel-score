@@ -95,6 +95,41 @@ function loadLocal() {
     } catch (e) {}
   }
 }
+// Hoofdcompetitie: vaste id, standaardgegevens uit seed.js
+const MAIN_ID = "PadelGamesMain01";
+function seedMain() {
+  const S = window.PADEL_SEED;
+  if (!S || store.games[MAIN_ID] || store.mainSeeded) return;
+  // Al eerder geïmporteerd? Dan dat spel als hoofdcompetitie gebruiken.
+  const seedIds = new Set(S.sessions.map(x => x.id));
+  const dup = Object.values(store.games).find(x => !x.cloud && x.sessions.some(y => seedIds.has(y.id)));
+  let g;
+  if (dup) { g = dup; delete store.games[dup.id]; if (store.currentId === dup.id) store.currentId = MAIN_ID; }
+  else g = normalize(clone(S));
+  g.id = MAIN_ID; g.cloud = false; g.members = []; g.owner = null; g.name = g.name === "Padel" ? S.name : g.name;
+  g.updated = Date.now();
+  store.games[MAIN_ID] = g;
+  if (!store.currentId) store.currentId = MAIN_ID;
+  store.mainSeeded = true; saveLocal();
+}
+// Bij inloggen: hoofdcompetitie online zetten, of meedoen als hij al online staat
+async function ensureMainOnline() {
+  try {
+    const ref = gref(MAIN_ID);
+    let snap = await ref.get();
+    if (!snap.exists) {
+      const loc = store.games[MAIN_ID] || normalize({ ...clone(window.PADEL_SEED), id: MAIN_ID });
+      await putOnline(loc);
+      snap = await ref.get();
+    } else if (!(snap.data().members || []).includes(cloud.user.uid)) {
+      await ref.update({ members: firebase.firestore.FieldValue.arrayUnion(cloud.user.uid) });
+      snap = await ref.get();
+    }
+    store.games[MAIN_ID] = normalize({ ...snap.data(), id: MAIN_ID, cloud: true });
+    if (!store.currentId || !store.games[store.currentId]) store.currentId = MAIN_ID;
+    saveLocal(); watchCurrent(); render();
+  } catch (e) { notice("De hoofdcompetitie kon niet online gezet worden: " + e.message); }
+}
 function saveLocal() { try { localStorage.setItem(LKEY, JSON.stringify(store)); } catch (e) {} }
 const current = () => store.games[store.currentId] || null;
 
@@ -105,6 +140,7 @@ function loadScript(src) { return new Promise((res, rej) => { const s = document
 async function initCloud() {
   const cfg = window.PADEL_FIREBASE;
   if (!cfg || !cfg.apiKey) { renderAccount(); return; }
+  cloud.loading = true; renderAccount();
   try {
     await loadScript(FB + "firebase-app-compat.js");
     await loadScript(FB + "firebase-auth-compat.js");
@@ -112,10 +148,11 @@ async function initCloud() {
     firebase.initializeApp(cfg);
     cloud.auth = firebase.auth();
     cloud.db = firebase.firestore();
-    cloud.on = true;
+    cloud.on = true; cloud.loading = false;
     cloud.auth.getRedirectResult().catch(e => notice("Inloggen mislukt: " + e.message));
     cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
   } catch (e) {
+    cloud.loading = false;
     notice("Online functies zijn nu niet bereikbaar. Je kunt gewoon op dit apparaat verder.");
   }
   renderAccount();
@@ -143,6 +180,7 @@ function onAuth() {
         saveLocal(); renderGames();
       }, e => console.warn(e));
     if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
+    ensureMainOnline();
   }
   watchCurrent();
   render();
@@ -202,13 +240,17 @@ function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !m
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
 function renderAccount() {
   const a = $("account");
+  if (cloud.loading) {
+    a.innerHTML = `<div class="loginbox"><span>Log in om samen live te scoren.</span><button type="button" class="google big" disabled>${GOOGLE_G}Inloggen met Google</button></div>`;
+    return;
+  }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
     a.innerHTML = `<span class="who"><span>Ingelogd als <b></b></span></span><button type="button" id="logoutBtn">Uitloggen</button>`;
     a.querySelector("b").textContent = cloud.user.displayName || cloud.user.email || "Google-account";
     $("logoutBtn").onclick = logout;
   } else {
-    a.innerHTML = `<span>Log in om spellen online te delen.</span><button type="button" class="google" id="loginBtn">${GOOGLE_G}Inloggen met Google</button>`;
+    a.innerHTML = `<div class="loginbox"><span>Log in om samen live te scoren.</span><button type="button" class="google big" id="loginBtn">${GOOGLE_G}Inloggen met Google</button></div>`;
     $("loginBtn").onclick = login;
   }
 }
@@ -243,9 +285,20 @@ function renderGames() {
     : (cloud.on ? (canCloud ? "Dit spel staat alleen op dit apparaat. Zet het online om het te delen." : "Dit spel staat alleen op dit apparaat. Log in met Google om het online te zetten.") : "Dit spel staat alleen op dit apparaat.");
 }
 
+// ---------- Pagina's ----------
+const VIEWS = { stand: "board", wedstrijden: "viewMatches", ranglijst: "viewRank" };
+function currentView() { const h = location.hash.slice(1); return VIEWS[h] ? h : "stand"; }
+function route() {
+  const v = currentView(), g = current();
+  Object.entries(VIEWS).forEach(([k, id]) => { $(id).hidden = !g || k !== v; });
+  document.querySelectorAll(".tabs a").forEach(a => { if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  $("transfer").hidden = v !== "stand";
+}
+window.addEventListener("hashchange", () => { route(); window.scrollTo({ top: 0 }); });
+
 function render() {
   const g = current();
-  $("board").hidden = !g;
+  route();
   document.title = g ? g.name + " · Padel Games Teller" : "Padel Games Teller";
   renderGames();
   if (!g) { $("total").textContent = "0"; return; }
@@ -295,36 +348,56 @@ function render() {
   $("undo").disabled = L.history.length === 0 || L.locked;
   $("liveLock").hidden = !L.locked;
   $("lockLive").hidden = L.locked;
-  renderWins(g);
+  renderRank(g);
   renderArchive(g);
 }
 
-function renderWins(g) {
+// Uitslag van één wedstrijd (= afgesloten sessie): het team met de meeste teamgames wint
+function matchResult(s) {
+  const a = Number(s.teamScores[0]) || 0, b = Number(s.teamScores[1]) || 0;
+  return a > b ? 0 : b > a ? 1 : -1; // -1 = gelijkspel
+}
+const teamOf = (g, pid) => g.teams.findIndex(t => t.members.includes(pid));
+
+function renderRank(g) {
   const w = $("wins"); w.innerHTML = "";
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
-  const all = live ? [{ scores: L.scores, teamScores: L.teamScores }, ...g.sessions] : g.sessions;
-  const hasAdj = Object.values(g.adjust.players).some(Boolean) || g.adjust.teams.some(Boolean);
-  const show = all.length > 0 || hasAdj;
-  $("winsTitle").hidden = !show; $("winsHint").hidden = !show;
-  if (!show) return;
-  const gc = {}; g.players.forEach(p => gc[p.id] = 0); const tg = [0, 0];
-  all.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
-  $("winsHint").textContent = `Gewonnen games = alle gewonnen games bij elkaar opgeteld. Gebaseerd op ${all.length} ${all.length === 1 ? "sessie" : "sessies"}${live ? ", inclusief de lopende sessie (telt mee met de stand van nu)" : ""}.`;
+  const done = g.sessions;
+  // games (inclusief lopende wedstrijd en correcties)
+  const gc = {}; g.players.forEach(p => gc[p.id] = Number(L.scores[p.id]) || 0); const tg = [0, 1].map(i => Number(L.teamScores[i]) || 0);
+  done.forEach(s => { g.players.forEach(p => gc[p.id] += Number(s.scores[p.id]) || 0); [0, 1].forEach(i => tg[i] += Number(s.teamScores[i]) || 0); });
+  g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
+  [0, 1].forEach(i => tg[i] = Math.max(0, tg[i] + g.adjust.teams[i]));
+  // winst / gelijk / verlies per team, spelers krijgen de uitslag van hun team
+  const tr = [0, 1].map(() => ({ w: 0, d: 0, l: 0 }));
+  done.forEach(s => { const r = matchResult(s); if (r === -1) { tr[0].d++; tr[1].d++; } else { tr[r].w++; tr[1 - r].l++; } });
+  const draws = done.filter(s => matchResult(s) === -1).length;
+  const totalGames = g.players.reduce((n, p) => n + gc[p.id], 0);
+
+  $("rankKpis").innerHTML = [
+    [done.length, done.length === 1 ? "wedstrijd gespeeld" : "wedstrijden gespeeld"],
+    [draws, "gelijkspel" + (draws === 1 ? "" : "en")],
+    [totalGames, "spelersgames totaal"],
+    [tg[0] + tg[1], "teamgames totaal"],
+  ].map(([n, l]) => `<div class="kpi"><b>${n}</b><span>${l}</span></div>`).join("");
+
   const board = (title, label, rows) => {
-    rows.sort((a, b) => b.g - a.g);
+    rows.sort((a, b) => b.w - a.w || b.d - a.d || a.l - b.l || b.g - a.g);
+    const key = r => [r.w, r.d, r.l, r.g].join("|");
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
-      if (!prev || r.g !== prev.g) pos = k + 1; prev = r;
-      const top = best.g > 0 && r.g === best.g;
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="num">${r.g}</span></td></tr>`;
+      if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
+      const top = (best.w > 0 || best.g > 0) && key(r) === key(best);
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td><td><span class="n">${r.p}</span></td><td><span class="n w">${r.w}</span></td><td><span class="n">${r.d}</span></td><td><span class="n">${r.l}</span></td><td><span class="n">${r.g}</span></td></tr>`;
     }).join("");
-    const el = document.createElement("div"); el.className = "board";
-    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th>Gewonnen games</th></tr></thead><tbody>${body}</tbody></table>`;
+    const el = document.createElement("div"); el.className = "board wide";
+    el.innerHTML = `<table><caption>${title}</caption><thead><tr><th>${label}</th><th><abbr title="Gespeeld">Gesp</abbr></th><th><abbr title="Gewonnen">W</abbr></th><th><abbr title="Gelijk">G</abbr></th><th><abbr title="Verloren">V</abbr></th><th>Games</th></tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
-  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), g: Math.max(0, tg[i] + g.adjust.teams[i]) })));
-  board("Spelers", "Speler", g.players.map(p => ({ name: p.name, g: Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)) })));
+  board("Teams", "Team", [0, 1].map(i => ({ name: tname(g, i), p: done.length, ...tr[i], g: tg[i] })));
+  board("Spelers", "Speler", g.players.map(p => { const t = teamOf(g, p.id); const r = t > -1 ? tr[t] : { w: 0, d: 0, l: 0 }; return { name: p.name, p: done.length, ...r, g: gc[p.id] }; }));
+  $("winsHint").textContent = "Gesp = gespeeld, W = gewonnen, G = gelijk, V = verloren. Een wedstrijd is een afgesloten sessie: het team met de meeste teamgames wint, bij evenveel is het gelijkspel. Spelers krijgen de uitslag van hun team. Games = alle gewonnen games" + (live ? ", inclusief de lopende wedstrijd." : ".") + " W/G/V tellen alleen afgesloten wedstrijden.";
 }
 
 function winnersOf(g, s) {
@@ -339,19 +412,19 @@ function winnersOf(g, s) {
 
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
-  $("archiveTitle").hidden = g.sessions.length === 0;
+  const n = g.sessions.length;
+  $("matchesSum").textContent = n ? `${n} ${n === 1 ? "wedstrijd" : "wedstrijden"}, nieuwste bovenaan. Een wedstrijd komt hier zodra je een nieuwe sessie start.` : "Nog geen wedstrijden. Een wedstrijd komt hier zodra je op de Stand-pagina een nieuwe sessie start.";
   g.sessions.forEach(s => {
     const d = new Date(s.date);
     const day = d.toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const time = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
     const r = winnersOf(g, s);
     const winP = r.players.join(" & ") || "-";
-    const winT = (r.teams.map(i => tname(g, i)).join(" / ") || "-") + (r.tTie ? " (gelijk)" : "");
     const el = document.createElement("div"); el.className = "past";
     el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${s.locked
         ? `<span class="lock">🔒 Vastgezet</span>`
         : `<span class="acts"><button class="del edit" type="button">Bewerken</button><button class="del remove" type="button">Verwijderen</button></span>`}</div>
-      <div class="winner">Winnaar: ${esc(winP)} · Team: ${esc(winT)}</div>
+      <div class="winner"><span class="res">${matchResult(s) === -1 ? "Gelijkspel" : esc(tname(g, matchResult(s))) + " wint"}</span> · Meeste games: ${esc(winP)}</div>
       <div class="row teamrow">${[0, 1].map(i => `<span>${esc(tname(g, i))}: <b>${Number(s.teamScores[i]) || 0}</b></span>`).join("")}</div>
       <div class="row">${g.players.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>Deze sessie verwijderen?</span><button class="no" type="button">Annuleren</button><button class="danger yes" type="button">Verwijderen</button></div>
@@ -389,7 +462,6 @@ function openGame(id) {
   if (!store.games[id]) return;
   store.currentId = id; saveLocal();
   watchCurrent(); render();
-  try { history.replaceState(null, "", location.pathname + location.search + (store.games[id].cloud ? "#spel-" + id : "")); } catch (e) {}
 }
 
 const ngInputs = () => ["ngP1", "ngP2", "ngP3", "ngP4"].map(id => $(id));
@@ -527,10 +599,12 @@ arm($("doImport"), "Importeren", "Zeker? Tik nogmaals", () => {
 
 // ---------- Start ----------
 loadLocal();
+seedMain();
 const m = location.hash.match(/^#spel-([A-Za-z0-9]{10,40})$/);
 if (m) {
-  if (store.games[m[1]]) store.currentId = m[1];
+  if (store.games[m[1]] && store.games[m[1]].cloud) store.currentId = m[1];
   else cloud.pendingJoin = m[1];
+  try { history.replaceState(null, "", location.pathname + location.search + "#stand"); } catch (e) {}
 }
 render();
 if (!current() && !cloud.pendingJoin) showNewGame();
