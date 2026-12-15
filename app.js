@@ -211,7 +211,7 @@ async function joinGame(id) {
 }
 async function putOnline(g) {
   const data = clone(g); delete data.cloud; delete data.id;
-  data.owner = cloud.user.uid; data.members = [cloud.user.uid]; data.updated = Date.now();
+  data.owner = cloud.user.uid; data.ownerName = cloud.user.displayName || cloud.user.email || ""; data.members = [cloud.user.uid]; data.updated = Date.now();
   await gref(g.id).set(data);
   store.games[g.id] = normalize({ ...data, id: g.id, cloud: true });
 }
@@ -282,11 +282,12 @@ function renderGames() {
   $("shareBtn").hidden = !g.cloud;
   $("goOnline").hidden = g.cloud || !cloud.on;
   $("goOnline").disabled = !canCloud;
-  const own = !g.cloud || (cloud.user && g.owner === cloud.user.uid);
-  $("deleteGame").dataset.label = own ? "Spel verwijderen" : "Spel uit mijn lijst halen";
-  if (!$("deleteGame").textContent.startsWith("Zeker")) $("deleteGame").textContent = $("deleteGame").dataset.label;
+  // alleen wie het spel heeft gemaakt kan het verwijderen
+  const own = !g.cloud || (!!cloud.user && g.owner === cloud.user.uid);
+  $("deleteGame").hidden = !own;
+  const maker = g.ownerName ? g.ownerName : "degene die het heeft gemaakt";
   $("shareInfo").textContent = g.cloud
-    ? "Dit spel staat online. Iedereen die de deellink opent en inlogt met Google kan meescoren."
+    ? "Dit spel staat online. Iedereen die de deellink opent en inlogt met Google kan meescoren. " + (own ? "Jij hebt dit spel gemaakt, dus alleen jij kunt het verwijderen." : "Alleen " + maker + " kan dit spel verwijderen.")
     : (cloud.on ? (canCloud ? "Dit spel staat alleen op dit apparaat. Zet het online om het te delen." : "Dit spel staat alleen op dit apparaat. Log in met Google om het online te zetten.") : "Dit spel staat alleen op dit apparaat.");
 }
 
@@ -482,10 +483,11 @@ function ngTeamsText() {
   const pi = +$("ngPartner").value;
   const a = [n[0], n[pi]], b = n.filter((_, i) => i !== 0 && i !== pi);
   $("ngTeams").textContent = `Duo's: ${a.join(" & ")} tegen ${b.join(" & ")}`;
+  $("ngP1Label").textContent = n[0];
   [...$("ngPartner").options].forEach(o => { o.textContent = n[+o.value]; });
 }
 function showNewGame() { $("gamesPanel").hidden = false; syncMenu(); $("newGame").hidden = false; $("ngMsg").textContent = ""; ngTeamsText(); }
-ngInputs().forEach(x => x.addEventListener("input", ngTeamsText));
+ngInputs().forEach(x => ["input", "change", "keyup"].forEach(ev => x.addEventListener(ev, ngTeamsText)));
 $("ngPartner").addEventListener("change", ngTeamsText);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
 $("ngCancel").onclick = () => { $("newGame").hidden = true; };
@@ -542,11 +544,9 @@ $("goOnline").onclick = async () => {
     if (!armed) { armed = true; btn.textContent = "Zeker? Tik nogmaals"; t = setTimeout(() => { armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen"; }, 4000); return; }
     clearTimeout(t); armed = false; btn.textContent = btn.dataset.label || "Spel verwijderen";
     const g = current(); if (!g) return;
+    if (g.cloud && (!cloud.user || g.owner !== cloud.user.uid)) { $("toolMsg").textContent = "Alleen degene die dit spel heeft gemaakt kan het verwijderen."; return; }
     try {
-      if (g.cloud && cloud.user) {
-        if (g.owner === cloud.user.uid) await gref(g.id).delete();
-        else await gref(g.id).update({ members: firebase.firestore.FieldValue.arrayRemove(cloud.user.uid) });
-      }
+      if (g.cloud) await gref(g.id).delete();
     } catch (e) { $("toolMsg").textContent = "Verwijderen mislukt: " + e.message; return; }
     if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
     delete store.games[g.id];
