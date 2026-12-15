@@ -96,6 +96,13 @@ const playing = g => g.live.duos.flatMap(d => d.members);
 const duoKey = d => [...d.members].sort().join("+");
 const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
 const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0));
+// Gespeelde games in een sessie: een duo-game is 1 game. Elke game levert in dubbelspel 2 spelerspunten op,
+// dus bij oudere sessies (zonder duo-telling) is het de helft van alle spelerspunten. Het hoogste van de twee telt.
+function gamesPlayed(s) {
+  const duoGames = (Number(s.teamScores[0]) || 0) + (Number(s.teamScores[1]) || 0);
+  const pts = s.duos.flatMap(d => d.members).reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
+  return Math.max(duoGames, Math.ceil(pts / 2));
+}
 function matchResult(s) {
   const a = Number(s.teamScores[0]) || 0, b = Number(s.teamScores[1]) || 0;
   return a > b ? 0 : b > a ? 1 : -1;
@@ -318,10 +325,9 @@ function myStats() {
     const me = myPid(g); if (!me) return;
     s0.linked++;
     g.sessions.forEach(s => {
-      const inS = s.duos.flatMap(d => d.members); if (!inS.includes(me)) return;
-      const total = inS.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
+      if (!s.duos.some(d => d.members.includes(me))) return;
       const own = Number(s.scores[me]) || 0;
-      s0.p++; s0.gp += Math.max(total, own); s0.w += own;
+      s0.p++; s0.gp += Math.max(gamesPlayed(s), own); s0.w += own;
     });
   });
   s0.l = Math.max(0, s0.gp - s0.w);
@@ -576,9 +582,8 @@ function renderRank(g) {
   done.forEach(s => {
     const r = matchResult(s);
     // spelers: alle punten van de sessie samen zijn de gespeelde games; wat een speler zelf won is winst, de rest verlies
-    const inS = s.duos.flatMap(d => d.members);
-    const total = inS.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
-    inS.forEach(pid => { if (pid in gp) { gp[pid] += total; pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; } });
+    const inS = s.duos.flatMap(d => d.members), played = gamesPlayed(s);
+    inS.forEach(pid => { if (pid in gp) { const own = Number(s.scores[pid]) || 0; gp[pid] += Math.max(played, own); pp[pid]++; gc[pid] += own; } });
     s.duos.forEach((d, i) => {
       const k = duoKey(d);
       const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
