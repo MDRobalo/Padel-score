@@ -807,8 +807,6 @@ function renderBooking() {
   $("clubGoogle").hidden = q.length < 2;
   if (q.length >= 2) { $("clubGoogle").href = "https://www.google.com/search?q=" + encodeURIComponent("padel " + $("clubSearch").value.trim() + " baan reserveren"); $("clubGoogle").textContent = t("cl.google", { q: $("clubSearch").value.trim() }); }
   const g = current(), c = g && findClub(g.club);
-  $("bookBtn").hidden = !c;
-  if (c) { $("bookBtn").href = c.url; $("bookBtn").textContent = t("book.at", { name: c.name }); }
   $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + allClubs().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   $("clubSel").value = g && g.club ? g.club : "";
 }
@@ -824,7 +822,6 @@ $("addClubForm").onsubmit = async e => {
     $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
   } catch (err) { $("acMsg").textContent = t("cloud.saveFail", { msg: err.message }); }
 };
-$("bookBtn").onclick = () => { const g = current(); if (g && g.club) startBooking(g.club); };
 
 // Na het boeken: terug in de app vragen of er geboekt is, en dan een geplande sessie met club en datum aanmaken.
 // (Een website kan niet zien wat er op de boekingssite gebeurt; daarom vraagt de app het bij terugkomst.)
@@ -848,6 +845,7 @@ function askBooking() {
   const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
   $("bkDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   $("bkTime").value = `${pad2(Math.max(d.getHours(), 9))}:00`;
+  $("bkDur").value = "90";
   $("bookAsk").hidden = false; $("bkDate").focus();
 }
 const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
@@ -857,12 +855,13 @@ $("bkYes").onclick = () => {
   if (!club || !$("bkDate").value) return;
   const when = new Date($("bkDate").value + "T" + ($("bkTime").value || "20:00"));
   if (isNaN(when)) return;
-  const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
+  const dur = [60, 90, 120].includes(+$("bkDur").value) ? +$("bkDur").value : 90;
+  const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), dur, by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
   closeBookAsk();
   if (!id) { // geen spel: in je eigen planning
     myPlans = [...myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
     saveMyPlans(); go("start"); render();
-    notice(t("bk.done", { name: club.name, when: whenText(entry.date) }));
+    notice(t("bk.done", { name: club.name, when: whenText(entry.date, entry.dur) }));
     return;
   }
   if (store.currentId !== id) openGame(id);
@@ -871,11 +870,16 @@ $("bkYes").onclick = () => {
     x.planned = [...keep, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
   });
   go("stand");
-  notice(t("bk.done", { name: club.name, when: whenText(entry.date) }));
+  notice(t("bk.done", { name: club.name, when: whenText(entry.date, entry.dur) }));
 };
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(askBooking, 300); });
 window.addEventListener("focus", () => setTimeout(askBooking, 300));
-const whenText = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" }) + " " + d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }); };
+// datum en tijd, met eindtijd als de padelduur bekend is ("do 18 dec 19:00–20:30")
+const whenText = (iso, dur) => {
+  const d = new Date(iso); if (isNaN(d)) return "";
+  const hm = x => x.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" }) + " " + hm(d) + (dur ? "–" + hm(new Date(d.getTime() + dur * 60e3)) : "");
+};
 // Eigen planning (zonder spel): ingelogd in plans/<uid>, anders alleen op dit apparaat
 let myPlans = [];
 try { myPlans = JSON.parse(localStorage.getItem("padel-plans") || "[]"); } catch (e) { myPlans = []; }
@@ -899,7 +903,7 @@ function saveMyPlans() {
 function renderMyPlans() {
   const list = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), box = $("myPlanned");
   box.hidden = !cloud.user || !list.length;
-  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
   box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
 }
 
@@ -907,7 +911,7 @@ function renderMyPlans() {
 function renderPlanned(g) {
   const list = (Array.isArray(g.planned) ? g.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
   const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
-  const html = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date))}${p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : ""}</small></span>${canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : ""}</li>`).join("");
+  const html = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}${p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : ""}</small></span>${canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : ""}</li>`).join("");
   ["standPlanned", "matchPlanned"].forEach(k => {
     const box = $(k); box.hidden = !list.length;
     box.querySelector("ul").innerHTML = html;
@@ -1460,6 +1464,10 @@ function winnersOf(g, s) {
   const ps = inS.map(p => Number(s.scores[p.id]) || 0), pTop = Math.max(0, ...ps);
   return pTop > 0 ? inS.filter((p, i) => ps[i] === pTop).map(p => p.name) : [];
 }
+const LOCK_MS = 48 * 3600e3;
+// Alle sessies van vóór deze regel (16 dec 2026, 23:35) staan meteen vast; nieuwere 48 uur na het opslaan.
+const LOCK_BEFORE = Date.parse("2026-12-16T22:35:00Z");
+const sessionLocked = s => { const d = new Date(s && s.date).getTime(); return isNaN(d) || d < LOCK_BEFORE || Date.now() - d > LOCK_MS; };
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
@@ -1474,7 +1482,9 @@ function renderArchive(g) {
     const sp = g.players.filter(p => s.duos.some(x => x.members.includes(p.id)));
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
-    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
+    // na 48 uur staat een sessie vast: niet meer bewerken of verwijderen
+    const locked = sessionLocked(s), canEdit = own && !locked;
+    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${locked ? `<span class="lockd" title="${esc(t("m.lockedTip"))}">🔒 ${esc(t("m.locked"))}</span>` : ""}${canEdit ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
       <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}${s.club ? `<div class="msets">${esc(t("bk.at", { name: s.club }))}</div>` : ""}
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
@@ -1485,11 +1495,11 @@ function renderArchive(g) {
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
-    if (!own) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
+    if (!canEdit) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
-    el.querySelector(".yes").onclick = () => isOwn(current()) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
+    el.querySelector(".yes").onclick = () => isOwn(current()) && !sessionLocked(s) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
     el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
     el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
@@ -1497,7 +1507,7 @@ function renderArchive(g) {
       const ts = {}, ps = {};
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
-      if (isOwn(current())) mutate(x => {
+      if (isOwn(current()) && !sessionLocked(s)) mutate(x => {
         const tt = x.sessions.find(y => y.id === s.id); if (!tt) return;
         Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
         Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);

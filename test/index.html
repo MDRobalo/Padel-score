@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612162330">
+<link rel="stylesheet" href="style.css?v=202612162336">
 </head>
 <body>
 <div class="wrap">
@@ -232,7 +232,6 @@
     <label class="check" id="goldenRow" hidden><input type="checkbox" id="golden" checked><span data-i18n="pd.golden">Golden point bij 40-40</span></label>
     <p class="hint" id="modeHint" hidden data-i18n="pd.modeHint"></p>
     <button type="button" class="playbtn" id="playBtn" data-i18n="pm.open">Spelmodus: grote knoppen</button>
-    <a class="playbtn bookbtn" id="bookBtn" hidden target="padel-boeken"></a>
     <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
     <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
     <div class="planned" id="standPlanned" hidden><h4 data-i18n="bk.planned">Gepland</h4><ul></ul></div>
@@ -258,6 +257,7 @@
       <div class="field" id="bkGameRow"><label for="bkGame" data-i18n="bk.game">Spel</label><select id="bkGame"></select></div>
       <div class="bkrow"><div class="field"><label for="bkDate" data-i18n="bk.date">Datum</label><input type="date" id="bkDate"></div>
       <div class="field"><label for="bkTime" data-i18n="bk.time">Tijd</label><input type="time" id="bkTime" step="900"></div></div>
+      <div class="field"><label for="bkDur" data-i18n="bk.dur">Padelduur</label><select id="bkDur"><option value="60">60 min</option><option value="90" selected>90 min</option><option value="120">120 min</option></select></div>
       <div class="sheet-btns"><button type="button" id="bkNo" data-i18n="bk.no">Nee, niet geboekt</button><button type="button" class="primary" id="bkYes" data-i18n="bk.yes">Ja, inplannen</button></div>
     </div>
   </div>
@@ -299,8 +299,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612162330"></script>
-<script src="i18n.js?v=202612162330"></script>
-<script src="app.js?v=202612162330"></script>
+<script src="firebase-config.js?v=202612162336"></script>
+<script src="i18n.js?v=202612162336"></script>
+<script src="app.js?v=202612162336"></script>
 </body>
 </html>
