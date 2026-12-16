@@ -373,3 +373,20 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 .sres button{padding:8px 14px;border-radius:10px;font-weight:600}
 #plFollow{margin:6px 0 4px;padding:10px 18px;border-radius:12px;font-weight:700}
 #searchNameRow{margin-top:8px}
+
+/* Geplande sessies na het boeken van een baan */
+.planned{border:1px solid var(--court);border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--court) 8%,var(--surface))}
+.planned h4{margin:0 0 6px;font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:.9rem;color:var(--court)}
+.planned ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.planned li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.planned small{display:block;color:var(--muted);font-size:.85rem}
+.planned .pdel{width:34px;height:34px;padding:0;border-radius:50%;font-size:1.2rem;line-height:1}
+/* Vraag na terugkomst van de boekingssite */
+.sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45);padding:12px}
+.sheet[hidden]{display:none}
+.sheet-card{width:100%;max-width:520px;background:var(--bg);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.sheet-card h3{margin:0;font-family:var(--display);font-size:1.4rem;text-transform:uppercase}
+.sheet-card .field{display:flex;flex-direction:column;gap:4px;flex:1}
+.sheet-card input,.sheet-card select{padding:10px;border-radius:10px;font-size:1rem}
+.bkrow{display:flex;gap:10px}
+.sheet-btns{display:flex;gap:10px}.sheet-btns button{flex:1;padding:12px;border-radius:12px;font-weight:700}

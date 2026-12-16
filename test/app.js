@@ -740,14 +740,74 @@ const CLUBS = [
   { id: "racketsport", name: "Racket Sport Schiedam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/88000" },
   { id: "vanvliet", name: "T.V. Van Vliet", via: "KNLTB Meet & Play", url: "https://www.meetandplay.nl/club/76240" },
 ];
-const clubLink = c => `<a class="club" href="${esc(c.url)}" target="_blank" rel="noopener"><span>${esc(c.name)}<small>${esc(t("book.via", { via: c.via }))}</small></span><b aria-hidden="true">↗</b></a>`;
+const BOOK_TAB = "padel-boeken"; // altijd hetzelfde aparte tabblad voor het boeken
+const clubLink = c => `<a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${c.id}"><span>${esc(c.name)}<small>${esc(t("book.via", { via: c.via }))}</small></span><b aria-hidden="true">↗</b></a>`;
 function renderBooking() {
   $("clubList").innerHTML = CLUBS.map(clubLink).join("");
+  $("clubList").querySelectorAll("a[data-club]").forEach(a => a.onclick = () => startBooking(a.dataset.club));
   const g = current(), c = g && CLUBS.find(x => x.id === g.club);
   $("bookBtn").hidden = !c;
   if (c) { $("bookBtn").href = c.url; $("bookBtn").textContent = t("book.at", { name: c.name }); }
   $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + CLUBS.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
   $("clubSel").value = g && g.club ? g.club : "";
+}
+$("bookBtn").onclick = () => { const g = current(); if (g && g.club) startBooking(g.club); };
+
+// Na het boeken: terug in de app vragen of er geboekt is, en dan een geplande sessie met club en datum aanmaken.
+// (Een website kan niet zien wat er op de boekingssite gebeurt; daarom vraagt de app het bij terugkomst.)
+function startBooking(clubId) {
+  try { localStorage.setItem("padel-booking", JSON.stringify({ club: clubId, at: Date.now(), game: store.currentId || "" })); } catch (e) {}
+}
+function pendingBooking() {
+  try { const b = JSON.parse(localStorage.getItem("padel-booking") || "null"); return b && Date.now() - b.at < 3 * 3600e3 ? b : null; } catch (e) { return null; }
+}
+const pad2 = n => String(n).padStart(2, "0");
+function askBooking() {
+  const b = pendingBooking(); if (!b || !$("bookAsk").hidden) return;
+  if (Date.now() - b.at < 4000) return; // net vertrokken, nog niet terug
+  const club = CLUBS.find(c => c.id === b.club); if (!club) return;
+  const games = allGames();
+  $("bookAskText").textContent = t("bk.ask", { name: club.name });
+  $("bkGame").innerHTML = games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
+  const pick = games.find(g => g.id === b.game) || games.find(g => g.club === b.club) || games[0];
+  if (pick) $("bkGame").value = pick.id;
+  $("bkGameRow").hidden = games.length < 2;
+  $("bkNoGame").hidden = games.length > 0; $("bkYes").disabled = !games.length;
+  const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+  $("bkDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  $("bkTime").value = `${pad2(Math.max(d.getHours(), 9))}:00`;
+  $("bookAsk").hidden = false; $("bkDate").focus();
+}
+const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
+$("bkNo").onclick = closeBookAsk;
+$("bkYes").onclick = () => {
+  const b = pendingBooking(), club = b && CLUBS.find(c => c.id === b.club), id = $("bkGame").value;
+  if (!club || !id || !$("bkDate").value) return;
+  const when = new Date($("bkDate").value + "T" + ($("bkTime").value || "20:00"));
+  if (isNaN(when)) return;
+  const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
+  closeBookAsk();
+  if (store.currentId !== id) openGame(id);
+  mutate(x => {
+    const keep = (Array.isArray(x.planned) ? x.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
+    x.planned = [...keep, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  });
+  go("stand");
+  notice(t("bk.done", { name: club.name, when: whenText(entry.date) }));
+};
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(askBooking, 300); });
+window.addEventListener("focus", () => setTimeout(askBooking, 300));
+const whenText = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" }) + " " + d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }); };
+// geplande sessies tonen (stand en sessies) en weghalen
+function renderPlanned(g) {
+  const list = (Array.isArray(g.planned) ? g.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
+  const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
+  const html = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date))}${p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : ""}</small></span>${canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : ""}</li>`).join("");
+  ["standPlanned", "matchPlanned"].forEach(k => {
+    const box = $(k); box.hidden = !list.length;
+    box.querySelector("ul").innerHTML = html;
+    box.querySelectorAll(".pdel").forEach(b => b.onclick = () => mutate(x => { x.planned = (x.planned || []).filter(p => p.id !== b.dataset.id); }));
+  });
 }
 $("clubSel").onchange = () => { const v = $("clubSel").value; mutate(x => { x.club = v || null; }); };
 
@@ -1134,6 +1194,7 @@ function render() {
 
   $("undo").disabled = L.history.length === 0;
   renderScoring(g, canPick);
+  renderPlanned(g);
   const lastS = g.sessions[0];
   $("shareLast").hidden = !(lastS && isFresh(g) && Date.now() - new Date(lastS.date).getTime() < 3 * 3600e3);
   renderPlayMode(g);
@@ -1266,7 +1327,7 @@ function renderArchive(g) {
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
     el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
-      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}<button type="button" class="mshare">${esc(t("img.share"))}</button>
+      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}${s.club ? `<div class="msets">${esc(t("bk.at", { name: s.club }))}</div>` : ""}<button type="button" class="mshare">${esc(t("img.share"))}</button>
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>${esc(t("m.askDelete"))}</span><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></div>
@@ -1558,6 +1619,9 @@ function newSession() {
       const s = { id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] };
       if (padelMode(x)) { const all = [...L.sets]; if (L.set.a || L.set.b) all.push({ ...L.set }); if (all.length) s.sets = all; }
       if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
+      // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
+      const now = Date.now(), plan = (Array.isArray(x.planned) ? x.planned : []).find(p => Math.abs(new Date(p.date).getTime() - now) < 12 * 3600e3);
+      if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
       x.sessions.unshift(s);
     }
     x.players.forEach(p => L.scores[p.id] = 0);
