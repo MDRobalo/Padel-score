@@ -28,11 +28,11 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612162247">
+<link rel="stylesheet" href="style.css?v=202612162314">
 </head>
 <body>
 <div class="wrap">
-  <p class="testbanner" data-i18n="test.banner">Testversie. Gegevens hier staan los van de gewone app.</p>
+  <p class="testbanner" data-i18n="test.banner">Testversie met nieuwe functies. Online spellen zijn dezelfde als in de gewone app.</p>
   <header>
     <h1><a href="#start" class="home">Padel<br>Games</a></h1>
     <div class="hbtns">
@@ -48,10 +48,14 @@
       <button id="closeMenu" class="linkbtn" type="button" data-i18n="menu.close">Sluiten</button>
     </div>
     <nav class="menulinks" data-i18n-aria="menu">
-      <a href="#start" data-i18n="menu.profile">Profiel</a>
-      <a href="#spellen" data-i18n="menu.games">Mijn spellen</a>
+      <a href="#start" data-view="start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="menu.profile">Profiel</b><small data-i18n="menu.profileSub">Je totalen en medespelers</small></span></a>
+      <a href="#spellen" data-view="spellen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="menu.games">Mijn spellen</b><small data-i18n="menu.gamesSub">Spellen openen of starten</small></span></a>
+      <a href="#statistieken" data-view="statistieken"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="menu.stats">Statistieken</b><small data-i18n="menu.statsSub">Grafiek, beste partner, winstreeks</small></span></a>
+      <a href="#clubs" data-view="clubs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="nav.clubs">Padelclubs</b><small data-i18n="nav.clubsSub">Club zoeken en baan boeken</small></span></a>
+      <a href="#vrienden" data-view="vrienden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="nav.friends">Vrienden</b><small data-i18n="nav.friendsSub">Spelers zoeken en volgen</small></span></a>
     </nav>
     <div class="thisgame" id="thisGame" hidden>
+      <p class="eyebrow" data-i18n="menu.thisGame">Dit spel</p>
       <h3 id="thisGameTitle"></h3>
       <div class="bar" id="gameTools">
         <button id="renameBtn" type="button" data-i18n="tools.players">Spelers en duo's</button>
@@ -90,12 +94,7 @@
       </div>
       <div class="kpis three" id="myKpis"></div>
       <p class="hint" id="myNote"></p>
-      <div class="statsbox" id="myStatsBox" hidden><h3 data-i18n="st.title">Statistieken</h3><div id="myStats"></div></div>
       <a class="btn primary big" href="#spellen" data-i18n="start.myGames">Mijn spellen</a>
-      <div class="tiles">
-        <a class="tile" href="#clubs"><b data-i18n="nav.clubs">Padelclubs</b><small data-i18n="nav.clubsSub">Club zoeken en baan boeken</small></a>
-        <a class="tile" href="#vrienden"><b data-i18n="nav.friends">Vrienden</b><small data-i18n="nav.friendsSub">Spelers zoeken en volgen</small></a>
-      </div>
       <div class="mates" id="matesBox">
         <h3 data-i18n="mates.title">Medespelers</h3>
         <div class="matelist" id="mateList"></div>
@@ -145,6 +144,14 @@
     </details>
   </section>
 
+  <!-- Statistieken (alleen ingelogd) -->
+  <section class="view" id="viewStats" hidden aria-labelledby="statsTitle">
+    <a class="back" href="#start" data-i18n="pl.back">← Terug</a>
+    <h2 class="vtitle" id="statsTitle" data-i18n="menu.stats">Statistieken</h2>
+    <p class="hint" id="myStatsEmpty" data-i18n="st.empty">Nog geen statistieken. Kies in je spellen bij 'Wie ben jij?' je naam en sla een paar sessies op.</p>
+    <div class="statsbox" id="myStatsBox" hidden><div id="myStats"></div></div>
+  </section>
+
   <!-- Vrienden: spelers zoeken en volgen (alleen ingelogd) -->
   <section class="view" id="viewFriends" hidden aria-labelledby="friendsTitle">
     <a class="back" href="#start" data-i18n="pl.back">← Terug</a>
@@ -154,6 +161,11 @@
     <label class="sr-only" for="playerSearch" data-i18n="srch.label">Spelers zoeken</label>
     <input type="search" id="playerSearch" class="psearch" autocomplete="off" data-i18n-ph="srch.ph" placeholder="Zoek spelers op naam">
     <div class="sresults" id="searchResults" aria-live="polite"></div>
+    <h3 data-i18n="ct.title">Uit je contacten</h3>
+    <p class="hint" data-i18n="ct.lead">Vind contacten die Padel Games gebruiken. De app kijkt alleen of hun e-mailadres bij een vindbare speler hoort; je contacten worden niet opgeslagen.</p>
+    <button type="button" class="playbtn" id="contactsBtn" hidden data-i18n="ct.pick">Kies uit mijn contacten</button>
+    <form class="emailfind" id="emailFind" novalidate><label class="sr-only" for="emailInput" data-i18n="ct.emailLbl">E-mailadres</label><input type="email" id="emailInput" autocomplete="off" inputmode="email" data-i18n-ph="ct.emailPh" placeholder="Of zoek op e-mailadres"><button type="submit" data-i18n="ct.find">Zoek</button></form>
+    <div class="sresults" id="contactResults" aria-live="polite"></div>
     <label class="check"><input type="checkbox" id="findable"><span data-i18n="fol.findable">Vindbaar voor andere spelers (zoeken, volgen en je profiel bekijken)</span></label>
     <div class="field" id="searchNameRow" hidden><label for="searchName" data-i18n="fol.nameLbl">Zoeknaam</label><input id="searchName" maxlength="40" autocomplete="nickname"></div>
   </section>
@@ -287,8 +299,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612162247"></script>
-<script src="i18n.js?v=202612162247"></script>
-<script src="app.js?v=202612162247"></script>
+<script src="firebase-config.js?v=202612162314"></script>
+<script src="i18n.js?v=202612162314"></script>
+<script src="app.js?v=202612162314"></script>
 </body>
 </html>

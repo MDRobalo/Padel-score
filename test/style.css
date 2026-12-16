@@ -408,3 +408,23 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 .addclub .field{display:flex;flex-direction:column;gap:4px}
 .addclub input{padding:10px;border-radius:10px;font-size:1rem}
 .addclub button{padding:12px;border-radius:12px;font-weight:700}
+
+/* Uitgeklapt menu: duidelijke lijst met pictogram, titel en korte uitleg */
+.menulinks{display:flex;flex-direction:column;gap:6px}
+.menulinks a{justify-content:flex-start;gap:14px;padding:12px 14px;text-align:left}
+.menulinks a[hidden]{display:none}
+.menulinks svg{width:24px;height:24px;flex:none;color:var(--court)}
+.menulinks a span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.menulinks a b{font-size:1.02rem}
+.menulinks a small{font-weight:400;color:var(--muted);font-size:.84rem}
+.menulinks a[aria-current="page"]{background:var(--court);border-color:var(--court);color:#fff}
+.menulinks a[aria-current="page"] svg,.menulinks a[aria-current="page"] small{color:#fff}
+.thisgame{border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:10px}
+.thisgame .eyebrow{margin:0;font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+#gameTools{display:flex;flex-direction:column;gap:8px}
+#gameTools>button{width:100%;padding:12px;border-radius:12px;font-weight:600}
+/* Zoeken via contacten */
+.emailfind{display:flex;gap:8px;margin-top:8px}
+.emailfind input{flex:1;min-width:0;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:1rem}
+.emailfind button{padding:12px 16px;border-radius:12px;font-weight:600}
+#viewFriends h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 6px;color:var(--court)}

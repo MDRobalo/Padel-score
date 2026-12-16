@@ -88,6 +88,20 @@ service cloud.firestore {
       allow read, write: if signedIn() && uid() == userId;
     }
 
+    // Zoeken via contacten: per vindbare speler één document met als naam de SHA-256 van zijn e-mailadres.
+    // Alleen opvragen op die exacte hash (geen lijst), en alleen aanmaken voor je eigen, door Google bevestigde e-mailadres.
+    match /emails/{h} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.auth.token.email != null
+        && h == hashing.sha256(request.auth.token.email.lower()).toHexString().lower()
+        && request.resource.data.keys().hasOnly(['uid', 'name'])
+        && request.resource.data.uid == uid()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40;
+      allow delete: if signedIn() && resource.data.uid == uid();
+    }
+
     // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.
     match /follows/{userId} {
       allow read, write: if signedIn() && uid() == userId;

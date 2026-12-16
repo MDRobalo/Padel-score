@@ -380,7 +380,8 @@ async function deleteAccount() {
     clearTimeout(cloud.pubTimer);
     await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
     await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
-    await planRef(u.uid).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
+    await planRef(u.uid).delete().catch(() => {});
+    if (u.email) await emailRef(await mailKey(u.email)).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
     saveLocal();
@@ -524,8 +525,8 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", "clubs", "vrienden", ...Object.keys(GAME_VIEWS)];
-const LOGIN_VIEWS = ["clubs", "vrienden"]; // alleen voor ingelogde gebruikers
+const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", ...Object.keys(GAME_VIEWS)];
+const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
@@ -544,6 +545,11 @@ function route() {
   $("viewPlayer").hidden = v !== "speler";
   $("viewClubs").hidden = v !== "clubs";
   $("viewFriends").hidden = v !== "vrienden";
+  $("viewStats").hidden = v !== "statistieken";
+  document.querySelectorAll(".menulinks a[data-view]").forEach(a => {
+    if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    a.hidden = LOGIN_VIEWS.includes(a.dataset.view) && !cloud.user;
+  });
   if (v === "clubs") loadClubs();
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
@@ -731,7 +737,7 @@ function renderStart() {
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
   const st = statsOf(myTimeline());
-  $("myStatsBox").hidden = !st.trend.length;
+  $("myStatsBox").hidden = !st.trend.length; $("myStatsEmpty").hidden = !!st.trend.length;
   $("myStats").innerHTML = statsHtml(st); wireChart($("myStats"), st.trend);
   renderMates();
   renderNotify();
@@ -806,7 +812,7 @@ function pendingBooking() {
 }
 const pad2 = n => String(n).padStart(2, "0");
 function askBooking() {
-  const b = pendingBooking(); if (!b || !$("bookAsk").hidden) return;
+  const b = pendingBooking(); if (!b || !$("bookAsk").hidden || !cloud.user) return;
   if (Date.now() - b.at < 4000) return; // net vertrokken, nog niet terug
   const club = findClub(b.club); if (!club) return;
   const games = allGames();
@@ -868,7 +874,7 @@ function saveMyPlans() {
 }
 function renderMyPlans() {
   const list = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), box = $("myPlanned");
-  box.hidden = !list.length;
+  box.hidden = !cloud.user || !list.length;
   box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
   box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
 }
@@ -907,6 +913,7 @@ async function loadSocial() {
 function renderSocial() {
   if (!cloud.user) return;
   $("findable").checked = !!cloud.findable;
+  $("contactsBtn").hidden = !canPickContacts();
   $("searchNameRow").hidden = !cloud.findable;
   if (document.activeElement !== $("searchName")) $("searchName").value = cloud.searchName || cloud.user.displayName || "";
   $("followList").innerHTML = cloud.follows.length ? cloud.follows.map(f => `<a class="mate" href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>`).join("")
@@ -918,6 +925,7 @@ async function saveFindable() {
   try {
     if (cloud.findable && name) { await dirRef(u.uid).set({ name, tokens: nameTokens(name), updated: Date.now() }); cloud.searchName = name; }
     else await dirRef(u.uid).delete();
+    await syncEmailLookup(cloud.findable && !!name, name);
   } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
   cloud.pubKey = null; publishProfile(); renderSocial();
 }
@@ -931,6 +939,46 @@ async function toggleFollow(uid, name) {
   try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
   catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
 }
+// Zoeken via contacten: wie vindbaar is, staat (alleen als hash van zijn e-mailadres) in emails/<sha256>.
+// Zo kan iemand die je e-mailadres al kent je vinden, zonder dat e-mailadressen leesbaar in de database staan.
+const emailRef = h => cloud.db.collection("emails").doc(h);
+async function sha256(txt) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const mailKey = e => sha256(String(e || "").trim().toLowerCase());
+async function syncEmailLookup(on, name) {
+  const u = cloud.user; if (!u || !u.email) return;
+  try {
+    const h = await mailKey(u.email);
+    if (on) await emailRef(h).set({ uid: u.uid, name: String(name || "").slice(0, 40) }); else await emailRef(h).delete();
+  } catch (e) {}
+}
+async function findByEmails(emails, label) {
+  const box = $("contactResults"), seen = new Set(), rows = [];
+  const list = [...new Set(emails.map(e => String(e || "").trim().toLowerCase()).filter(e => /.+@.+\..+/.test(e)))].slice(0, 200);
+  box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
+  for (const e of list) {
+    try {
+      const d = await emailRef(await mailKey(e)).get();
+      if (d.exists && d.data().uid !== cloud.user.uid && !seen.has(d.data().uid)) { seen.add(d.data().uid); rows.push({ uid: d.data().uid, name: d.data().name || e }); }
+    } catch (err) {}
+  }
+  box.innerHTML = rows.length ? `<p class="hint">${esc(list.length === 1 ? t("ct.foundOne") : t("ct.found", { n: rows.length, of: list.length }))}</p>` + rows.map(r => {
+    const on = cloud.follows.some(f => f.uid === r.uid);
+    return `<div class="sres"><a href="#speler-${esc(r.uid)}">${esc(r.name)}</a><button type="button" class="${on ? "" : "primary"}" data-uid="${esc(r.uid)}" data-name="${esc(r.name)}">${esc(t(on ? "fol.following" : "fol.follow"))}</button></div>`;
+  }).join("") : `<p class="hint">${esc(t(label || "ct.none", { n: list.length }))}</p>`;
+  box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = async () => { await toggleFollow(b.dataset.uid, b.dataset.name); b.textContent = t(cloud.follows.some(f => f.uid === b.dataset.uid) ? "fol.following" : "fol.follow"); b.className = cloud.follows.some(f => f.uid === b.dataset.uid) ? "" : "primary"; });
+}
+const canPickContacts = () => "contacts" in navigator && "ContactsManager" in window;
+$("contactsBtn").onclick = async () => {
+  try {
+    const picked = await navigator.contacts.select(["email"], { multiple: true });
+    await findByEmails(picked.flatMap(c => c.email || []));
+  } catch (e) { if (e && e.name !== "AbortError") notice(t("ct.fail")); }
+};
+$("emailFind").onsubmit = e => { e.preventDefault(); const v = $("emailInput").value.trim(); if (v) findByEmails([v], "ct.noneOne"); };
+
 let searchTimer = null, lastQ = "";
 async function runSearch(again) {
   const q = norm($("playerSearch").value).trim();
@@ -1403,7 +1451,7 @@ function renderArchive(g) {
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
     el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
-      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}${s.club ? `<div class="msets">${esc(t("bk.at", { name: s.club }))}</div>` : ""}<button type="button" class="mshare">${esc(t("img.share"))}</button>
+      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}${s.club ? `<div class="msets">${esc(t("bk.at", { name: s.club }))}</div>` : ""}
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>${esc(t("m.askDelete"))}</span><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></div>
@@ -1413,7 +1461,6 @@ function renderArchive(g) {
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
-    el.querySelector(".mshare").onclick = () => shareResult(g, s);
     if (!own) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
