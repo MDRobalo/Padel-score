@@ -329,28 +329,49 @@ function initFastLogin(clientId) {
     cloud.tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: clientId, scope: "openid email profile",
       callback: async r => {
-        const done = cloud.loginDone; cloud.loginDone = null;
+        const done = cloud.loginDone; cloud.loginDone = null; cloud.loginStarted = 0;
         try {
           if (r.error) throw new Error(r.error_description || r.error);
           await cloud.auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(null, r.access_token));
-        } catch (e) { notice(t("login.fail", { msg: e.message })); }
+          cloud.loginFailed = "";
+        } catch (e) { loginTrouble(t("login.fail", { msg: e.message }), e); }
         if (done) done();
       },
-      error_callback: () => { const done = cloud.loginDone; cloud.loginDone = null; if (done) done(); },
+      // venster dicht, geblokkeerd of mislukt: melden en de andere manier aanbieden
+      error_callback: err => {
+        const done = cloud.loginDone; cloud.loginDone = null; cloud.loginStarted = 0;
+        const type = err && err.type;
+        loginTrouble(t(type === "popup_failed_to_open" ? "login.blocked" : type === "popup_closed" ? "login.closed" : "login.unknown"), err);
+        if (done) done();
+      },
     });
   }).catch(() => {});
 }
-async function login() {
-  if (cloud.tokenClient) {
+function loginTrouble(msg, err) {
+  if (cloud.user) return;
+  cloud.loginFailed = msg; notice(msg); renderAccount();
+  try { console.warn("login", err); } catch (e) {}
+}
+// Kwam je terug in de app zonder dat het inloggen is afgerond (bijv. venster wit of vastgelopen)? Dan alsnog melden.
+window.addEventListener("focus", () => {
+  if (!cloud.loginStarted || cloud.user) return;
+  const started = cloud.loginStarted;
+  setTimeout(() => { if (cloud.loginStarted === started && !cloud.user && Date.now() - started > 4000) { cloud.loginStarted = 0; loginTrouble(t("login.stuck")); } }, 5000);
+});
+async function login(useFirebase) {
+  cloud.loginFailed = "";
+  // in de geïnstalleerde app werkt het Google-venster niet altijd: daar meteen de Firebase-manier
+  if (cloud.tokenClient && !useFirebase && !standalone()) {
     // altijd de accountkeuze van Google tonen, ook als er maar één account is
-    return new Promise(res => { cloud.loginDone = res; cloud.tokenClient.requestAccessToken({ prompt: "select_account" }); });
+    return new Promise(res => { cloud.loginDone = res; cloud.loginStarted = Date.now(); cloud.tokenClient.requestAccessToken({ prompt: "select_account" }); });
   }
   const p = new firebase.auth.GoogleAuthProvider();
   p.setCustomParameters({ prompt: "select_account" });
   try { await cloud.auth.signInWithPopup(p); }
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
-    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") notice(t("login.fail", { msg: e.message }));
+    else if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
+    else if (e && e.code !== "auth/cancelled-popup-request") loginTrouble(t("login.fail", { msg: e.message }), e);
   }
 }
 function logout() { cloud.auth.signOut(); }
@@ -620,8 +641,11 @@ function renderAccount() {
       if (!ok && $("delAcct")) { $("delAcct").disabled = false; armed = false; $("delAcct").textContent = t("acct.delete"); }
     };
   } else {
-    a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`;
-    $("loginBtn").onclick = login;
+    // lukt het snelle inloggen niet, dan verschijnt een tweede knop met de andere (Firebase-)manier
+    a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`
+      + (cloud.loginFailed ? `<p class="hint warnmsg" role="status">${esc(cloud.loginFailed)}</p><button type="button" id="loginAlt">${esc(t("login.alt"))}</button>` : "");
+    $("loginBtn").onclick = () => login();
+    if ($("loginAlt")) $("loginAlt").onclick = () => login(true);
   }
 }
 
