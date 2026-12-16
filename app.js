@@ -164,10 +164,7 @@ async function initCloud() {
     cloud.db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
     cloud.on = true; cloud.loading = false;
     cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: e.message })));
-    cloud.auth.onAuthStateChanged(u => {
-      cloud.user = u; onAuth();
-      try { if (u && u.email) localStorage.setItem("padel-last-email", u.email); } catch (e) {}
-    });
+    cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
     if (cfg.googleClientId) initFastLogin(cfg.googleClientId);
   } catch (e) {
     cloud.loading = false;
@@ -196,10 +193,11 @@ function initFastLogin(clientId) {
 }
 async function login() {
   if (cloud.tokenClient) {
-    let hint = ""; try { hint = localStorage.getItem("padel-last-email") || ""; } catch (e) {}
-    return new Promise(res => { cloud.loginDone = res; cloud.tokenClient.requestAccessToken({ prompt: "", hint }); });
+    // altijd de accountkeuze van Google tonen, ook als er maar één account is
+    return new Promise(res => { cloud.loginDone = res; cloud.tokenClient.requestAccessToken({ prompt: "select_account" }); });
   }
   const p = new firebase.auth.GoogleAuthProvider();
+  p.setCustomParameters({ prompt: "select_account" });
   try { await cloud.auth.signInWithPopup(p); }
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
