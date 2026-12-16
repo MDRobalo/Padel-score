@@ -24,9 +24,19 @@ service cloud.firestore {
         let newS = request.resource.data.get('sessions', []);
         return newS.size() >= oldS.size() && newS[newS.size() - oldS.size():newS.size()] == oldS;
       }
+      // Vastgezette sessies (48 uur na opslaan) staan achteraan de lijst; lockedN zegt hoeveel.
+      // Die staart mag niemand meer wijzigen of verwijderen (ook de eigenaar niet), en lockedN kan alleen groeien.
+      function lockedKept() {
+        let oldS = resource.data.get('sessions', []);
+        let newS = request.resource.data.get('sessions', []);
+        let n = resource.data.get('lockedN', 0);
+        return request.resource.data.get('lockedN', 0) >= n
+          && (n == 0 || (n <= oldS.size() && n <= newS.size()
+            && newS[newS.size() - n:newS.size()] == oldS[oldS.size() - n:oldS.size()]));
+      }
       allow update: if signedIn() && (
         (uid() in resource.data.members && request.resource.data.owner == resource.data.owner
-          && (resource.data.owner == uid() || sessionsKept()))
+          && (resource.data.owner == uid() || sessionsKept()) && lockedKept())
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
             && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
             && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)

@@ -521,6 +521,7 @@ function mutate(fn) {
     // zonder verbinding: de lokale stand wegschrijven; Firebase verstuurt hem zodra er weer bereik is
     const offlineSave = () => {
       const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now();
+      out.lockedN = Math.max(Number(g.lockedN) || 0, lockedTail(out.sessions));
       ref.set(out).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
     };
     if (!navigator.onLine) { offlineSave(); return; }
@@ -533,10 +534,17 @@ function mutate(fn) {
       fn(d); d.updated = Date.now();
       const out = clone(d); delete out.cloud; delete out.id;
       // Niet de maker? Dan blijven bestaande sessies precies zoals ze online staan; alleen nieuwe sessies komen erbij.
+      const old = Array.isArray(raw.sessions) ? raw.sessions : [];
       if (raw.owner !== cloud.user.uid) {
-        const old = Array.isArray(raw.sessions) ? raw.sessions : [];
         out.sessions = [...out.sessions.filter(x => !before.has(x.id)), ...old];
       }
+      // vastgezette sessies (de staart) precies laten zoals ze online staan
+      const keep = Math.min(Number(raw.lockedN) || 0, old.length);
+      if (keep) {
+        const tail = old.slice(old.length - keep), ids = new Set(tail.map(x => x && x.id));
+        out.sessions = [...out.sessions.filter(x => !ids.has(x.id)), ...tail];
+      }
+      out.lockedN = Math.max(keep, lockedTail(out.sessions));
       tr.set(ref, out);
     }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(t("cloud.saveFail", { msg: e.message })); });
   } else {
@@ -1467,6 +1475,8 @@ function winnersOf(g, s) {
 const LOCK_MS = 48 * 3600e3;
 // Alle sessies van vóór deze regel (16 dec 2026, 23:35) staan meteen vast; nieuwere 48 uur na het opslaan.
 const LOCK_BEFORE = Date.parse("2026-12-16T22:35:00Z");
+// hoeveel sessies achteraan de lijst (de oudste) al vaststaan
+const lockedTail = list => { let n = 0; for (let k = list.length - 1; k >= 0 && sessionLocked(list[k]); k--) n++; return n; };
 const sessionLocked = s => { const d = new Date(s && s.date).getTime(); return isNaN(d) || d < LOCK_BEFORE || Date.now() - d > LOCK_MS; };
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
