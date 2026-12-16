@@ -254,6 +254,9 @@ async function onAuth() {
   notice(""); render();
   cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
     .onSnapshot(qs => {
+      // online verwijderde spellen ook hier vergeten (het open spel regelt watchCurrent zelf)
+      const live = new Set(qs.docs.map(d => d.id));
+      Object.keys(store.games).forEach(id => { if (store.games[id].cloud && !live.has(id) && id !== store.currentId) delete store.games[id]; });
       qs.docs.forEach(d => {
         if (d.data().movedTo) { delete store.games[d.id]; return; }
         if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true });
