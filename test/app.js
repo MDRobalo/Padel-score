@@ -298,7 +298,15 @@ function watchCurrent() {
   if (!g || !g.cloud || !cloud.on || !cloud.user) return;
   const id = g.id;
   cloud.unsubGame = gref(id).onSnapshot(snap => {
-    if (!snap.exists) { notice(t("cloud.gone")); return; }
+    if (!snap.exists) {
+      // spel is verwijderd: vergeten, en alleen melden als je in dat spel aan het kijken was
+      const inGame = !!GAME_VIEWS[currentView()];
+      delete store.games[id];
+      if (store.currentId === id) { store.currentId = null; saveLocal(); }
+      if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
+      if (inGame) { notice(t("cloud.gone")); go("spellen"); }
+      render(); return;
+    }
     const to = snap.data().movedTo;
     if (to) { delete store.games[id]; if (store.currentId === id) { store.currentId = null; saveLocal(); joinGame(to); } return; }
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
