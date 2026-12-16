@@ -380,6 +380,7 @@ async function deleteAccount() {
     clearTimeout(cloud.pubTimer);
     await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
     await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
+    await planRef(u.uid).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
     saveLocal();
@@ -413,7 +414,7 @@ async function onAuth() {
       });
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
-  loadOwnProfile(); loadSocial();
+  loadOwnProfile(); loadSocial(); loadMyPlans();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -768,11 +769,10 @@ function askBooking() {
   const club = CLUBS.find(c => c.id === b.club); if (!club) return;
   const games = allGames();
   $("bookAskText").textContent = t("bk.ask", { name: club.name });
-  $("bkGame").innerHTML = games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
-  const pick = games.find(g => g.id === b.game) || games.find(g => g.club === b.club) || games[0];
-  if (pick) $("bkGame").value = pick.id;
-  $("bkGameRow").hidden = games.length < 2;
-  $("bkNoGame").hidden = games.length > 0; $("bkYes").disabled = !games.length;
+  $("bkGame").innerHTML = `<option value="">${esc(t("bk.noGameOpt"))}</option>` + games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
+  const pick = games.find(g => g.id === b.game) || games.find(g => g.club === b.club);
+  $("bkGame").value = pick ? pick.id : "";
+  $("bkGameRow").hidden = !games.length;
   const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
   $("bkDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   $("bkTime").value = `${pad2(Math.max(d.getHours(), 9))}:00`;
@@ -782,11 +782,17 @@ const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.remo
 $("bkNo").onclick = closeBookAsk;
 $("bkYes").onclick = () => {
   const b = pendingBooking(), club = b && CLUBS.find(c => c.id === b.club), id = $("bkGame").value;
-  if (!club || !id || !$("bkDate").value) return;
+  if (!club || !$("bkDate").value) return;
   const when = new Date($("bkDate").value + "T" + ($("bkTime").value || "20:00"));
   if (isNaN(when)) return;
   const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
   closeBookAsk();
+  if (!id) { // geen spel: in je eigen planning
+    myPlans = [...myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+    saveMyPlans(); go("start"); render();
+    notice(t("bk.done", { name: club.name, when: whenText(entry.date) }));
+    return;
+  }
   if (store.currentId !== id) openGame(id);
   mutate(x => {
     const keep = (Array.isArray(x.planned) ? x.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
@@ -798,6 +804,33 @@ $("bkYes").onclick = () => {
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(askBooking, 300); });
 window.addEventListener("focus", () => setTimeout(askBooking, 300));
 const whenText = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" }) + " " + d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }); };
+// Eigen planning (zonder spel): ingelogd in plans/<uid>, anders alleen op dit apparaat
+let myPlans = [];
+try { myPlans = JSON.parse(localStorage.getItem("padel-plans") || "[]"); } catch (e) { myPlans = []; }
+const planRef = uid => cloud.db.collection("plans").doc(uid);
+async function loadMyPlans() {
+  if (!cloud.user) return;
+  try {
+    const d = await planRef(cloud.user.uid).get(), online = d.exists ? (d.data().list || []) : [];
+    const ids = new Set(online.map(p => p.id)), local = myPlans.filter(p => !ids.has(p.id)); // lokaal ingeplande boekingen meenemen
+    myPlans = [...online, ...local].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+    if (local.length) saveMyPlans();
+  } catch (e) {}
+  renderMyPlans();
+}
+function saveMyPlans() {
+  myPlans = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3).slice(0, 50);
+  try { localStorage.setItem("padel-plans", JSON.stringify(myPlans)); } catch (e) {}
+  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+  renderMyPlans();
+}
+function renderMyPlans() {
+  const list = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), box = $("myPlanned");
+  box.hidden = !list.length;
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
+  box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
+}
+
 // geplande sessies tonen (stand en sessies) en weghalen
 function renderPlanned(g) {
   const list = (Array.isArray(g.planned) ? g.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
@@ -1111,6 +1144,7 @@ function render() {
   route();
   document.title = g && GAME_VIEWS[currentView()] ? g.name + " · Padel Games" : t("doc.title");
   renderStart();
+  renderMyPlans();
   renderInstall();
   renderBooking();
   renderGames();
@@ -1612,6 +1646,9 @@ $("undo").onclick = () => mutate(undoLast);
 function newSession() {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
+  // eigen planning (zonder spel) vooraf bepalen: de functie hieronder kan twee keer draaien (lokaal en online)
+  const mine = had ? myPlans.find(p => Math.abs(new Date(p.date).getTime() - Date.now()) < 12 * 3600e3) : null;
+  let usedPlan = null;
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
@@ -1622,12 +1659,14 @@ function newSession() {
       // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
       const now = Date.now(), plan = (Array.isArray(x.planned) ? x.planned : []).find(p => Math.abs(new Date(p.date).getTime() - now) < 12 * 3600e3);
       if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
+      else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
       x.sessions.unshift(s);
     }
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
     L.pts = { a: 0, b: 0 }; L.set = { a: 0, b: 0 }; L.sets = [];
   });
+  if (usedPlan) { myPlans = myPlans.filter(p => p.id !== usedPlan); saveMyPlans(); }
   notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
 // Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op.

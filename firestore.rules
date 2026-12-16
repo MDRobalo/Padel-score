@@ -69,6 +69,11 @@ service cloud.firestore {
       allow delete: if signedIn() && uid() == userId;
     }
 
+    // Je eigen planning (geboekte banen zonder spel): alleen voor jezelf.
+    match /plans/{userId} {
+      allow read, write: if signedIn() && uid() == userId;
+    }
+
     // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.
     match /follows/{userId} {
       allow read, write: if signedIn() && uid() == userId;
