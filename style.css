@@ -284,3 +284,19 @@ h1 .home{color:inherit;text-decoration:none}
 .wins.both .board.b-spelers{border-left-color:#c98a1b}
 .wins.both .board.b-spelers caption{color:#b07512}
 .wins.both .board caption::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:currentColor;margin-right:8px;vertical-align:middle}
+
+/* Medespelers en hun profiel */
+.mates{margin-top:18px}
+.mates h3,#viewPlayer h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 8px;color:var(--court)}
+.matelist{display:flex;flex-wrap:wrap;gap:8px}
+.mate{display:inline-flex;align-items:center;gap:8px;padding:8px 12px 8px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:inherit;text-decoration:none;font-weight:600}
+.mate .avatar{width:28px;height:28px;font-size:.85rem}
+.check{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:.92rem}
+.check input{width:20px;height:20px;accent-color:var(--court)}
+.back{display:inline-block;margin-bottom:10px;color:var(--court);font-weight:600;text-decoration:none}
+.pllist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.pllist li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.pllist small{display:block;color:var(--muted);font-size:.8rem}
+.pllist .res{font-weight:700;white-space:nowrap}
+.pllist .res.w{color:var(--court)} .pllist .res.l{color:#b5452f}
+a.plink{color:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}

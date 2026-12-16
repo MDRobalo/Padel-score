@@ -3,9 +3,10 @@ rules_version = '2';
 // Plak dit in Firebase: Firestore Database > Regels, en klik op Publiceren.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+
     match /games/{gameId} {
-      function signedIn() { return request.auth != null; }
-      function uid() { return request.auth.uid; }
 
       // Wie de (onraadbare) link heeft en ingelogd is, kan het spel lezen.
       allow get: if signedIn();
@@ -32,6 +33,15 @@ service cloud.firestore {
       );
       // Alleen de eigenaar kan het spel verwijderen.
       allow delete: if signedIn() && resource.data.owner == uid();
+    }
+
+    // Profielen: iedereen schrijft alleen zijn eigen profiel. Lezen mag jijzelf, en medespelers
+    // (uid staat in peers) zolang het profiel niet verborgen is.
+    match /profiles/{userId} {
+      allow read: if signedIn() && (uid() == userId
+        || (resource.data.hidden == false && uid() in resource.data.peers));
+      allow create, update: if signedIn() && uid() == userId;
+      allow delete: if signedIn() && uid() == userId;
     }
   }
 }

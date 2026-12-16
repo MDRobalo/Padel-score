@@ -228,6 +228,8 @@ async function deleteAccount() {
         players: (x.players || []).map(p => { if (p.uid !== u.uid) return p; const c = { ...p }; delete c.uid; return c; }),
       });
     }
+    clearTimeout(cloud.pubTimer);
+    await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
     saveLocal();
@@ -256,8 +258,10 @@ async function onAuth() {
         if (d.data().movedTo) { delete store.games[d.id]; return; }
         if (d.id !== store.currentId) store.games[d.id] = normalize({ ...d.data(), id: d.id, cloud: true });
       });
-      saveLocal(); render();
+      saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
+  loadOwnProfile();
+  if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
   watchCurrent(); render();
@@ -354,6 +358,7 @@ const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRan
 const ALL_VIEWS = ["start", "spellen", ...Object.keys(GAME_VIEWS)];
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
+  if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
   if (!ALL_VIEWS.includes(h)) return "start";
   if (GAME_VIEWS[h] && !current()) return "spellen";
   return h;
@@ -365,6 +370,7 @@ function route() {
   const v = currentView(), g = current(), inGame = !!GAME_VIEWS[v];
   $("viewStart").hidden = v !== "start";
   $("viewGames").hidden = v !== "spellen";
+  $("viewPlayer").hidden = v !== "speler";
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
   $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
@@ -386,7 +392,7 @@ function route() {
   $("menuPanel").hidden = !menuOpen;
   $("openMenu").setAttribute("aria-expanded", String(menuOpen));
 }
-window.addEventListener("hashchange", () => { menuOpen = false; render(); window.scrollTo({ top: 0 }); });
+window.addEventListener("hashchange", () => { menuOpen = false; render(); if (currentView() === "speler") renderPlayer(location.hash.slice(8)); window.scrollTo({ top: 0 }); });
 $("openMenu").onclick = () => setMenu(!menuOpen);
 // de titel gaat altijd naar de startpagina
 document.querySelector("h1 .home").addEventListener("click", e => {
@@ -468,8 +474,106 @@ function renderStart() {
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
+  renderMates();
 }
 $("tryBtn").onclick = () => showNewGame();
+
+// ---------- Profielen van medespelers ----------
+// Elke speler zet een samenvatting van zijn eigen resultaten in profiles/<uid>. Alleen medespelers
+// (mensen met wie je een spel deelt, "peers") mogen die lezen, en alleen als het profiel niet verborgen is.
+const profRef = uid => cloud.db.collection("profiles").doc(uid);
+function rankPos(g, pid) {
+  // zelfde volgorde als de spelers-ranglijst: meeste gewonnen games, dan minste verloren
+  const rows = g.players.map(p => {
+    let w = 0, gp = 0;
+    g.sessions.forEach(s => {
+      if (!s.duos.some(d => d.members.includes(p.id))) return;
+      const own = Number(s.scores[p.id]) || 0; w += own; gp += Math.max(gamesPlayed(s), own);
+    });
+    w = Math.max(0, w + (Number(g.adjust.players[p.id]) || 0));
+    return { id: p.id, w, l: Math.max(0, gp - w) };
+  }).sort((a, b) => b.w - a.w || a.l - b.l);
+  const me = rows.find(r => r.id === pid);
+  return { pos: rows.findIndex(r => r.w === me.w && r.l === me.l) + 1, of: rows.length };
+}
+function buildProfile() {
+  const u = cloud.user, st = myStats(), peers = new Set(), games = [], recent = [];
+  allGames().filter(g => g.cloud).forEach(g => {
+    (g.members || []).forEach(m => { if (m !== u.uid) peers.add(m); });
+    const me = myPid(g); if (!me) return;
+    if (g.sessions.length) games.push({ name: g.name, ...rankPos(g, me), n: g.sessions.length });
+    g.sessions.forEach(s => {
+      const i = s.duos.findIndex(d => d.members.includes(me)); if (i < 0) return;
+      const r = matchResult(s), sum = k => s.duos[k].members.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0);
+      const ts = s.teamScores.some(v => v > 0) ? [Number(s.teamScores[i]) || 0, Number(s.teamScores[1 - i]) || 0] : [sum(i), sum(1 - i)];
+      recent.push({ date: s.date, game: g.name, duo: duoName(g, s.duos[i]), opp: duoName(g, s.duos[1 - i]), sc: ts[0] + "–" + ts[1],
+        res: r === -1 ? (ts[0] > ts[1] ? "w" : ts[0] < ts[1] ? "l" : "d") : r === i ? "w" : "l" });
+    });
+  });
+  recent.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { name: u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden, peers: [...peers].sort(),
+    stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8) };
+}
+function schedulePublish() {
+  if (!cloud.user || !cloud.profileLoaded) return;
+  clearTimeout(cloud.pubTimer);
+  cloud.pubTimer = setTimeout(publishProfile, 1200);
+}
+async function publishProfile() {
+  if (!cloud.user) return;
+  const p = buildProfile(), key = JSON.stringify(p);
+  if (key === cloud.pubKey) return;
+  try { await profRef(cloud.user.uid).set({ ...p, updated: Date.now() }); cloud.pubKey = key; }
+  catch (e) { console.warn(e); }
+}
+async function loadOwnProfile() {
+  const uid = cloud.user && cloud.user.uid; if (!uid) return;
+  cloud.profileLoaded = false; cloud.pubKey = null;
+  try { const d = await profRef(uid).get(); cloud.profileHidden = d.exists ? !!d.data().hidden : false; }
+  catch (e) { cloud.profileHidden = false; }
+  if (!cloud.user || cloud.user.uid !== uid) return;
+  cloud.profileLoaded = true; $("profVisible").checked = !cloud.profileHidden;
+  schedulePublish();
+}
+$("profVisible").onchange = () => { cloud.profileHidden = !$("profVisible").checked; clearTimeout(cloud.pubTimer); publishProfile(); };
+function mates() {
+  const me = cloud.user && cloud.user.uid, m = {};
+  allGames().filter(g => g.cloud).forEach(g => g.players.forEach(p => {
+    if (!p.uid || p.uid === me) return;
+    (m[p.uid] = m[p.uid] || { uid: p.uid, name: p.name, games: 0 }).games++;
+  }));
+  return Object.values(m).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name));
+}
+function renderMates() {
+  if (!cloud.user) return;
+  const list = mates();
+  $("mateList").innerHTML = list.length ? list.map(x => `<a class="mate" href="#speler-${esc(x.uid)}"><span class="avatar" aria-hidden="true">${esc(x.name.charAt(0).toUpperCase())}</span>${esc(x.name)}</a>`).join("")
+    : `<p class="hint">${esc(t("mates.empty"))}</p>`;
+  $("profVisible").checked = !cloud.profileHidden;
+}
+async function renderPlayer(uid) {
+  const m = mates().find(x => x.uid === uid), fallback = m ? m.name : "";
+  $("plName").textContent = fallback; $("plAvatar").textContent = fallback.charAt(0).toUpperCase();
+  $("plBody").hidden = true; $("plMsg").textContent = t("pl.loading");
+  if (!cloud.user) return;
+  let p = null;
+  try { const d = await profRef(uid).get(); if (d.exists) p = d.data(); } catch (e) {}
+  if (location.hash !== "#speler-" + uid) return;
+  if (!p) { $("plMsg").textContent = t("pl.hidden"); return; }
+  const name = fallback || p.name;
+  $("plName").textContent = name; $("plAvatar").textContent = name.charAt(0).toUpperCase();
+  const st = p.stats || {};
+  $("plKpis").innerHTML = [[st.p || 0, "kpi.sessions"], [st.gp || 0, "kpi.gPlayed"], [st.w || 0, "kpi.gWon"], [st.l || 0, "kpi.gLost"]]
+    .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
+  $("plPct").textContent = st.gp ? t("pl.pct", { p: Math.round(100 * st.w / st.gp) }) : "";
+  $("plGames").innerHTML = (p.games || []).length ? p.games.map(x => `<li><span>${esc(x.name)}<small>${esc(nn(x.n, "n.session", "n.sessions"))}</small></span><b>${esc(t("pl.pos", { pos: x.pos, of: x.of }))}</b></li>`).join("")
+    : `<li>${esc(t("pl.none"))}</li>`;
+  const day = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }); };
+  $("plRecent").innerHTML = (p.recent || []).length ? p.recent.map(x => `<li><span>${esc(t("pl.vs", { duo: x.duo, opp: x.opp }))}<small>${esc(day(x.date))} · ${esc(x.game)}</small></span><span class="res ${x.res}">${esc(t("pl." + x.res))} ${esc(x.sc)}</span></li>`).join("")
+    : `<li>${esc(t("pl.none"))}</li>`;
+  $("plMsg").textContent = p.updated ? t("pl.updated", { d: day(p.updated) }) : "";
+  $("plBody").hidden = false;
+}
 
 // ---------- Mijn spellen ----------
 function renderGames() {
@@ -759,7 +863,8 @@ function renderRank(g) {
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
       const top = best && best.w > 0 && key(r) === key(best);
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${esc(r.name)}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
+      const nm = r.uid && cloud.user && r.uid !== cloud.user.uid ? `<a class="plink" href="#speler-${esc(r.uid)}">${esc(r.name)}</a>` : esc(r.name);
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${nm}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide " + (kind.startsWith("duo") ? "b-duo" : "b-spelers"); el.dataset.mode = kind;
     el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th>${cols.map(c => `<th>${c.title ? `<abbr title="${esc(t(c.title))}">${esc(t(c.label))}</abbr>` : esc(t(c.label))}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
@@ -770,7 +875,7 @@ function renderRank(g) {
     Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo beide");
   table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
     [{ k: "p", label: "rank.sessions" }, { k: "gp", label: "rank.played", title: "rank.playedT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
-    g.players.map(p => { const won = gc[p.id]; return { name: p.name, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
+    g.players.map(p => { const won = gc[p.id]; return { name: p.name, uid: p.uid, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
     (a, b) => b.w - a.w || a.l - b.l, "spelers beide");
   applyRankMode();
   $("winsHint").textContent = t("rank.hint") + (live ? t("rank.hintLive") : "");
