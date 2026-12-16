@@ -69,6 +69,20 @@ service cloud.firestore {
       allow delete: if signedIn() && uid() == userId;
     }
 
+    // Clubgids: ingelogde spelers zien alle clubs en kunnen een club met boekingslink (https) toevoegen.
+    // Alleen wie een club toevoegde, kan hem wijzigen of verwijderen.
+    match /clubs/{clubId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['name', 'city', 'url', 'by', 'at'])
+        && request.resource.data.by == uid()
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+        && request.resource.data.city is string && request.resource.data.city.size() <= 40
+        && request.resource.data.url is string && request.resource.data.url.size() <= 300
+        && request.resource.data.url.matches('^https://[^ ]+[.][^ ]+$');
+      allow update, delete: if signedIn() && resource.data.by == uid();
+    }
+
     // Je eigen planning (geboekte banen zonder spel): alleen voor jezelf.
     match /plans/{userId} {
       allow read, write: if signedIn() && uid() == userId;

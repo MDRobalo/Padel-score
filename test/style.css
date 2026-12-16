@@ -390,3 +390,21 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 .sheet-card input,.sheet-card select{padding:10px;border-radius:10px;font-size:1rem}
 .bkrow{display:flex;gap:10px}
 .sheet-btns{display:flex;gap:10px}.sheet-btns button{flex:1;padding:12px;border-radius:12px;font-weight:700}
+
+/* Tegels naar Padelclubs en Vrienden */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.tile{display:flex;flex-direction:column;gap:2px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--court);text-decoration:none}
+.tile b{font-family:var(--display);font-size:1.25rem;text-transform:uppercase;letter-spacing:.03em}
+.tile small{color:var(--muted);font-size:.85rem}
+/* Padelclubs-pagina */
+#viewClubs .clubs{margin-top:10px}
+.clubrow{display:flex;gap:6px;align-items:stretch}.clubrow .club{flex:1}
+.clubrow .pdel{width:40px;border-radius:12px;font-size:1.2rem}
+.club b{font-size:.95rem;white-space:nowrap}
+.clubmore{display:block;margin:10px 2px;color:var(--court);font-weight:600}
+.addclub{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--surface)}
+.addclub summary{cursor:pointer;font-weight:600;color:var(--court)}
+.addclub form{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.addclub .field{display:flex;flex-direction:column;gap:4px}
+.addclub input{padding:10px;border-radius:10px;font-size:1rem}
+.addclub button{padding:12px;border-radius:12px;font-weight:700}

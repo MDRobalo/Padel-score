@@ -524,11 +524,13 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", ...Object.keys(GAME_VIEWS)];
+const ALL_VIEWS = ["start", "spellen", "clubs", "vrienden", ...Object.keys(GAME_VIEWS)];
+const LOGIN_VIEWS = ["clubs", "vrienden"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
   if (!ALL_VIEWS.includes(h)) return "start";
+  if (LOGIN_VIEWS.includes(h) && !cloud.user) return "start";
   if (GAME_VIEWS[h] && !current()) return "spellen";
   return h;
 }
@@ -540,6 +542,9 @@ function route() {
   $("viewStart").hidden = v !== "start";
   $("viewGames").hidden = v !== "spellen";
   $("viewPlayer").hidden = v !== "speler";
+  $("viewClubs").hidden = v !== "clubs";
+  $("viewFriends").hidden = v !== "vrienden";
+  if (v === "clubs") loadClubs();
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
   $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
@@ -736,22 +741,59 @@ $("tryBtn").onclick = () => showNewGame();
 
 // ---------- Baan boeken: doorlinken naar het boekingsplatform van de club ----------
 const CLUBS = [
-  { id: "terbregge", name: "Padelclub Terbregge", via: "Padelclub Rotterdam", url: "https://player.padelos.co/club/216886" },
-  { id: "lakeseven", name: "Lake Seven", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/77405" },
-  { id: "racketsport", name: "Racket Sport Schiedam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/88000" },
-  { id: "vanvliet", name: "T.V. Van Vliet", via: "KNLTB Meet & Play", url: "https://www.meetandplay.nl/club/76240" },
+  { id: "terbregge", name: "Padelclub Terbregge", city: "Rotterdam", via: "Padelclub Rotterdam", url: "https://player.padelos.co/club/216886" },
+  { id: "lakeseven", name: "Lake Seven", city: "Rotterdam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/77405" },
+  { id: "racketsport", name: "Racket Sport Schiedam", city: "Schiedam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/88000" },
+  { id: "vanvliet", name: "T.V. Van Vliet", city: "Schiedam", via: "KNLTB Meet & Play", url: "https://www.meetandplay.nl/club/76240" },
+  { id: "padelcity", name: "Padel City Fletcher Airport", city: "Rotterdam", via: "Playtomic", url: "https://playtomic.com/clubs/padel-city-rotterdam" },
+  { id: "solidhealth", name: "Solid Health Club", city: "Rotterdam", via: "Playtomic", url: "https://playtomic.com/clubs/sportpark-blijdorp" },
 ];
 const BOOK_TAB = "padel-boeken"; // altijd hetzelfde aparte tabblad voor het boeken
-const clubLink = c => `<a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${c.id}"><span>${esc(c.name)}<small>${esc(t("book.via", { via: c.via }))}</small></span><b aria-hidden="true">↗</b></a>`;
+// clubs die spelers zelf toevoegen staan in de collectie "clubs" (id "c:<docId>")
+let userClubs = [], clubsLoaded = 0;
+const allClubs = () => [...CLUBS, ...userClubs];
+const findClub = id => allClubs().find(c => c.id === id);
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+async function loadClubs(force) {
+  if (!cloud.user || (!force && Date.now() - clubsLoaded < 60e3)) return;
+  clubsLoaded = Date.now();
+  try {
+    const qs = await cloud.db.collection("clubs").limit(500).get();
+    userClubs = qs.docs.map(d => ({ id: "c:" + d.id, doc: d.id, name: d.data().name, city: d.data().city || "", url: d.data().url, via: hostOf(d.data().url), by: d.data().by, user: true }))
+      .filter(c => /^https:\/\//.test(c.url || ""));
+  } catch (e) { userClubs = []; }
+  renderBooking();
+}
+const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${c.user && cloud.user && c.by === cloud.user.uid ? `<button type="button" class="pdel" data-doc="${esc(c.doc)}" aria-label="${esc(t("cl.remove", { name: c.name }))}">×</button>` : ""}</div>`;
 function renderBooking() {
-  $("clubList").innerHTML = CLUBS.map(clubLink).join("");
+  const q = norm($("clubSearch").value).trim();
+  const list = allClubs().filter(c => !q || norm(c.name + " " + c.city + " " + c.via).includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+  $("clubList").innerHTML = list.length ? list.map(clubLink).join("") : `<p class="hint">${esc(t("cl.none"))}</p>`;
   $("clubList").querySelectorAll("a[data-club]").forEach(a => a.onclick = () => startBooking(a.dataset.club));
-  const g = current(), c = g && CLUBS.find(x => x.id === g.club);
+  $("clubList").querySelectorAll("button[data-doc]").forEach(b => b.onclick = async () => {
+    try { await cloud.db.collection("clubs").doc(b.dataset.doc).delete(); } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+    loadClubs(true);
+  });
+  $("clubGoogle").hidden = q.length < 2;
+  if (q.length >= 2) { $("clubGoogle").href = "https://www.google.com/search?q=" + encodeURIComponent("padel " + $("clubSearch").value.trim() + " baan reserveren"); $("clubGoogle").textContent = t("cl.google", { q: $("clubSearch").value.trim() }); }
+  const g = current(), c = g && findClub(g.club);
   $("bookBtn").hidden = !c;
   if (c) { $("bookBtn").href = c.url; $("bookBtn").textContent = t("book.at", { name: c.name }); }
-  $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + CLUBS.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
+  $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + allClubs().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   $("clubSel").value = g && g.club ? g.club : "";
 }
+$("clubSearch").oninput = () => renderBooking();
+$("addClubForm").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("acName").value.trim(), city = $("acCity").value.trim(), url = $("acUrl").value.trim();
+  if (!name || !/^https:\/\/[^\s]+\.[^\s]+$/.test(url)) { $("acMsg").textContent = t("cl.invalid"); return; }
+  if (!cloud.user) return;
+  try {
+    await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: url.slice(0, 300), by: cloud.user.uid, at: Date.now() });
+    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").closest("details").open = false;
+    $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
+  } catch (err) { $("acMsg").textContent = t("cloud.saveFail", { msg: err.message }); }
+};
 $("bookBtn").onclick = () => { const g = current(); if (g && g.club) startBooking(g.club); };
 
 // Na het boeken: terug in de app vragen of er geboekt is, en dan een geplande sessie met club en datum aanmaken.
@@ -766,7 +808,7 @@ const pad2 = n => String(n).padStart(2, "0");
 function askBooking() {
   const b = pendingBooking(); if (!b || !$("bookAsk").hidden) return;
   if (Date.now() - b.at < 4000) return; // net vertrokken, nog niet terug
-  const club = CLUBS.find(c => c.id === b.club); if (!club) return;
+  const club = findClub(b.club); if (!club) return;
   const games = allGames();
   $("bookAskText").textContent = t("bk.ask", { name: club.name });
   $("bkGame").innerHTML = `<option value="">${esc(t("bk.noGameOpt"))}</option>` + games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
@@ -781,7 +823,7 @@ function askBooking() {
 const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
 $("bkNo").onclick = closeBookAsk;
 $("bkYes").onclick = () => {
-  const b = pendingBooking(), club = b && CLUBS.find(c => c.id === b.club), id = $("bkGame").value;
+  const b = pendingBooking(), club = b && findClub(b.club), id = $("bkGame").value;
   if (!club || !$("bkDate").value) return;
   const when = new Date($("bkDate").value + "T" + ($("bkTime").value || "20:00"));
   if (isNaN(when)) return;
