@@ -43,5 +43,19 @@ service cloud.firestore {
       allow create, update: if signedIn() && uid() == userId;
       allow delete: if signedIn() && uid() == userId;
     }
+
+    // Foutmeldingen van de app: ingelogde gebruikers mogen er een toevoegen (beperkte velden en lengte),
+    // niemand kan ze via de app lezen of wijzigen. Bekijken doe je in de Firebase-console.
+    match /errors/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['msg', 'stack', 'url', 'ua', 'v', 'at'])
+        && request.resource.data.msg is string && request.resource.data.msg.size() <= 400
+        && request.resource.data.stack is string && request.resource.data.stack.size() <= 1500
+        && request.resource.data.url is string && request.resource.data.url.size() <= 300
+        && request.resource.data.ua is string && request.resource.data.ua.size() <= 200
+        && request.resource.data.v is string && request.resource.data.v.size() <= 40
+        && request.resource.data.at is int;
+      allow read, update, delete: if false;
+    }
   }
 }

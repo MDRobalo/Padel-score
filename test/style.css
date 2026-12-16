@@ -305,3 +305,53 @@ a.plink{color:inherit;text-decoration:underline;text-decoration-color:var(--line
 .manual{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--court);font-weight:600;text-decoration:none}
 .manual::before{content:"?";display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--court);color:#fff;font-family:var(--display);font-weight:800;flex:none}
 .manual::after{content:"›";margin-left:auto;font-size:1.3rem;line-height:1}
+
+/* Telling kiezen, sets, wisselvoorstel */
+.scoremode{margin-bottom:0}
+#viewRank .seg,.scoremode{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.setsline{margin:0;text-align:center;font-family:var(--display);font-weight:600;letter-spacing:.03em;color:var(--court)}
+.ctrl.one{grid-template-columns:1fr}
+.msets{font-size:.85rem;color:var(--muted);margin-top:4px}
+.rot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border:1px dashed var(--court);border-radius:12px;font-size:.92rem}
+.rot button{margin-left:auto;padding:8px 12px;font-weight:600}
+.playbtn{width:100%;padding:12px;font-weight:700;border-radius:12px;border:2px solid var(--court);background:transparent;color:var(--court)}
+/* Spelmodus */
+body.noscroll{overflow:hidden}
+.playmode{position:fixed;inset:0;z-index:50;display:grid;grid-template-rows:1fr 1fr auto;background:#0f1c1a}
+@media (orientation:landscape){.playmode{grid-template-columns:1fr 1fr;grid-template-rows:1fr auto}.pm-bar{grid-column:1 / -1}}
+.pm-side{border:0;border-radius:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;padding:16px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.pm-side.a{background:#1f6f63}.pm-side.b{background:#2f4f7f}
+.pm-side:active{filter:brightness(1.15)}
+.pm-name{font-family:var(--display);font-weight:800;font-size:clamp(1.3rem,5vw,2.2rem);text-transform:uppercase;text-align:center}
+.pm-score{font-family:var(--display);font-weight:800;font-size:clamp(5rem,26vmin,14rem);line-height:1;color:var(--ball);font-variant-numeric:tabular-nums}
+.pm-sub{font-size:1rem;opacity:.85}
+.pm-bar{display:flex;align-items:center;gap:10px;padding:10px max(12px,env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom));background:#0f1c1a;color:#e6f0ee}
+.pm-bar button{padding:14px 18px;font-weight:700;border-radius:12px}
+#pmSets{flex:1;text-align:center;font-family:var(--display);font-size:1.1rem;letter-spacing:.03em}
+.pm-bar button{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35);color:#fff}
+.pm-bar button:disabled{opacity:.4}
+.scoremode label:has(input:disabled){cursor:default}
+.scoremode label:has(input:disabled:not(:checked)){opacity:.45}
+
+/* Installeren als app */
+.install{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--court) 10%,var(--surface));border:1px solid var(--line);font-size:.95rem}
+.install button{padding:12px;font-weight:700;border-radius:12px}
+
+/* Statistieken: lijngrafiek (één reeks, 2px lijn, vlak op ~10%, eindpunt met ring) */
+.statsbox h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 8px;color:var(--court)}
+.tchart{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:8px 6px 2px}
+.tchart svg{display:block;width:100%;height:auto;overflow:visible}
+.tc-grid{stroke:var(--line);stroke-width:1}
+.tc-ax{fill:var(--muted);font-size:10px;font-family:var(--body)}
+.tc-line{fill:none;stroke:var(--court);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.tc-area{fill:var(--court);opacity:.1}
+.tc-dot{fill:var(--court);stroke:var(--surface);stroke-width:2}
+.tc-end{fill:var(--fg);font-size:12px;font-weight:600;font-family:var(--body)}
+.tc-cross{stroke:var(--muted);stroke-width:1}
+.tc-hit{fill:transparent;cursor:crosshair}
+.tc-tip{position:absolute;top:6px;padding:4px 8px;border-radius:8px;background:var(--fg);color:var(--bg);font-size:.8rem;white-space:nowrap;pointer-events:none}
+.stl{margin-top:8px}
+.sth{margin:10px 0 0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mshare{margin-top:8px;padding:6px 12px;font-size:.85rem;font-weight:600;border-radius:10px}
+.legal{margin:0;text-align:center;font-size:.85rem}.legal a{color:var(--muted)}

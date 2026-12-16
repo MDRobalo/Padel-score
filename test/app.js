@@ -88,6 +88,7 @@ function normalize(g) {
   g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
   g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
   g.live.locked = false; // vastzetten van de stand bestaat niet meer
+  padelState(g.live);
   g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
   g.sessions.forEach(s => { if (!s.id) s.id = rid(10); if (!twoOk(s.duos)) s.duos = clone(g.teams.slice(0, 2)); });
   g.adjust = g.adjust || {}; g.adjust.players = g.adjust.players || {};
@@ -101,7 +102,155 @@ const sname = (g, s, i) => duoName(g, s.duos[i]);
 const playing = g => g.live.duos.flatMap(d => d.members);
 const duoKey = d => [...d.members].sort().join("+");
 const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
-const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0));
+const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0))
+  && !(g.live.pts && (g.live.pts.a || g.live.pts.b));
+
+// ---------- Padeltelling (optioneel): punten, games en sets ----------
+// Velden zijn alleen aanvullingen (scoring, golden, live.pts/set/sets), zodat oudere versies van de app blijven werken.
+const padelMode = g => g.scoring === "padel";
+function padelState(L) {
+  const two = o => ({ a: Number((o || {}).a) || 0, b: Number((o || {}).b) || 0 });
+  L.pts = two(L.pts); L.set = two(L.set);
+  L.sets = Array.isArray(L.sets) ? L.sets.map(two) : [];
+}
+const isTiebreak = L => L.set.a === 6 && L.set.b === 6;
+function ptLabel(g, i) {
+  const L = g.live, k = i ? "b" : "a", o = i ? "a" : "b";
+  if (isTiebreak(L)) return String(L.pts[k]);
+  if (L.pts[k] === 4) return "AD";
+  return ["0", "15", "30", "40", "40"][Math.min(L.pts[k], 4)];
+}
+const setsWon = (L, i) => L.sets.filter(x => (i ? x.b > x.a : x.a > x.b)).length;
+const vibrate = () => { try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {} };
+// een game voor een duo telt ook voor beide spelers van dat duo
+function duoGame(x, i) {
+  x.live.teamScores[i]++;
+  x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
+}
+function duoPoint(x, i) {
+  const L = x.live; padelState(L);
+  const k = i ? "b" : "a", o = i ? "a" : "b";
+  const prev = JSON.parse(JSON.stringify({ pts: L.pts, set: L.set, sets: L.sets }));
+  let game = false;
+  if (isTiebreak(L)) { L.pts[k]++; game = L.pts[k] >= 7 && L.pts[k] - L.pts[o] >= 2; }
+  else if (x.golden !== false) { if (L.pts[k] >= 3) game = true; else L.pts[k]++; }
+  else {
+    const p = L.pts[k], q = L.pts[o];
+    if (p === 4 || (p === 3 && q < 3)) game = true;
+    else if (p === 3 && q === 3) L.pts[k] = 4;
+    else if (p === 3 && q === 4) L.pts[o] = 3;
+    else L.pts[k]++;
+  }
+  if (game) {
+    duoGame(x, i); L.pts = { a: 0, b: 0 }; L.set[k]++;
+    if ((L.set[k] >= 6 && L.set[k] - L.set[o] >= 2) || L.set[k] === 7) { L.sets.push({ ...L.set }); L.set = { a: 0, b: 0 }; }
+  }
+  L.history.push("pt" + JSON.stringify({ i, g: game ? 1 : 0, p: prev }));
+}
+// + voor een duo: in padeltelling een punt, anders een game
+function duoPlus(i) {
+  mutate(x => {
+    if (x.live.locked) return;
+    if (padelMode(x)) duoPoint(x, i); else { duoGame(x, i); x.live.history.push("team:" + i); }
+  });
+  vibrate();
+}
+function undoLast(x) {
+  if (x.live.locked) return;
+  const L = x.live, n = L.history.pop();
+  if (n && n.startsWith("pt{")) {
+    const h = JSON.parse(n.slice(2));
+    if (h.g) {
+      if (L.teamScores[h.i] > 0) L.teamScores[h.i]--;
+      L.duos[h.i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; });
+    }
+    L.pts = h.p.pts; L.set = h.p.set; L.sets = h.p.sets;
+  } else if (n && n.startsWith("team:")) {
+    const i = +n.slice(5);
+    if (L.teamScores[i] > 0) L.teamScores[i]--;
+    L.duos[i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; });
+  }
+  else if (n && L.scores[n] > 0) L.scores[n]--;
+}
+const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur && (cur.a || cur.b) ? [t("pd.now", { a: cur.a, b: cur.b })] : [])].join(" · ");
+
+// ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
+// Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
+const APP_VERSION = "test-2026-12-16";
+let errCount = 0;
+function reportError(msg, stack) {
+  try {
+    if (errCount >= 5 || !cloud.on || !cloud.user || !cloud.db) return;
+    errCount++;
+    cloud.db.collection("errors").add({
+      msg: String(msg || "").slice(0, 400), stack: String(stack || "").slice(0, 1500),
+      url: location.pathname + location.hash.replace(/#spel\/.*/, "#spel/…"), ua: navigator.userAgent.slice(0, 200),
+      v: APP_VERSION, at: Date.now(),
+    }).catch(() => {});
+  } catch (e) {}
+}
+window.addEventListener("error", e => reportError(e.message, e.error && e.error.stack));
+window.addEventListener("unhandledrejection", e => { const r = e.reason || {}; reportError(r.message || String(r), r.stack); });
+
+// ---------- Meldingen: iemand anders heeft een sessie opgeslagen ----------
+function notifyNew(old, fresh) {
+  if (!old || !fresh || !cloud.user) return;
+  const had = new Set((old.sessions || []).map(x => x.id));
+  (fresh.sessions || []).filter(x => x && x.id && !had.has(x.id) && x.by && x.by !== cloud.user.uid).slice(0, 1).forEach(x => {
+    const msg = t("nt.saved", { name: x.byName || t("nt.someone"), game: fresh.name || "" });
+    notice(msg);
+    try {
+      if (document.hidden && "Notification" in window && Notification.permission === "granted" && localStorage.getItem("padel-notify") === "1")
+        new Notification("Padel Games", { body: msg, icon: "icon-192.png", tag: "sessie-" + x.id });
+    } catch (e) {}
+  });
+}
+function renderNotify() {
+  const ok = "Notification" in window;
+  $("notifyRow").hidden = !ok || !cloud.user;
+  if (ok) $("notifyChk").checked = Notification.permission === "granted" && localStorage.getItem("padel-notify") === "1";
+}
+$("notifyChk").onchange = async () => {
+  if (!$("notifyChk").checked) { localStorage.setItem("padel-notify", "0"); return; }
+  let p = Notification.permission;
+  if (p === "default") { try { p = await Notification.requestPermission(); } catch (e) {} }
+  if (p === "granted") { localStorage.setItem("padel-notify", "1"); notice(t("nt.on")); }
+  else { $("notifyChk").checked = false; notice(t("nt.denied")); }
+};
+
+// ---------- Installeren en offline ----------
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+let installEvt = null;
+const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function renderInstall() {
+  const box = $("installBox"); if (!box) return;
+  if (standalone()) { box.hidden = true; return; }
+  if (installEvt) { box.hidden = false; $("installText").textContent = t("inst.text"); $("installBtn").hidden = false; }
+  else if (isIOS()) { box.hidden = false; $("installText").textContent = t("inst.ios"); $("installBtn").hidden = true; }
+  else box.hidden = true;
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; renderInstall(); });
+window.addEventListener("appinstalled", () => { installEvt = null; renderInstall(); });
+$("installBtn").onclick = async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; renderInstall(); };
+window.addEventListener("offline", () => notice(t("net.offline")));
+window.addEventListener("online", () => notice(t("net.online")));
+
+// ---------- Scherm aan houden tijdens het spelen ----------
+let wakeLock = null;
+async function syncWake() {
+  const want = document.visibilityState === "visible" && !!current()
+    && (currentView() === "stand" || !$("playMode").hidden);
+  try {
+    if (want && !wakeLock && "wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch (e) { wakeLock = null; }
+}
+document.addEventListener("visibilitychange", syncWake);
 // Gespeelde games in een sessie: een duo-game is 1 game. Elke game levert in dubbelspel 2 spelerspunten op,
 // dus bij oudere sessies (zonder duo-telling) is het de helft van alle spelerspunten. Het hoogste van de twee telt.
 function gamesPlayed(s) {
@@ -312,6 +461,7 @@ function watchCurrent() {
     }
     const to = snap.data().movedTo;
     if (to) { delete store.games[id]; if (store.currentId === id) { store.currentId = null; saveLocal(); joinGame(to); } return; }
+    notifyNew(store.games[id], snap.data());
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     saveLocal(); render();
   }, e => notice(t("cloud.readFail", { msg: e.message })));
@@ -344,6 +494,12 @@ function mutate(fn) {
     if (!cloud.on || !cloud.user) { needLogin("login.toEdit"); return; }
     fn(g); render();
     const ref = gref(g.id);
+    // zonder verbinding: de lokale stand wegschrijven; Firebase verstuurt hem zodra er weer bereik is
+    const offlineSave = () => {
+      const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now();
+      ref.set(out).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+    };
+    if (!navigator.onLine) { offlineSave(); return; }
     cloud.db.runTransaction(async tr => {
       const s = await tr.get(ref);
       if (!s.exists) throw new Error("not found");
@@ -358,7 +514,7 @@ function mutate(fn) {
         out.sessions = [...out.sessions.filter(x => !before.has(x.id)), ...old];
       }
       tr.set(ref, out);
-    }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+    }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(t("cloud.saveFail", { msg: e.message })); });
   } else {
     fn(g); g.updated = Date.now(); if (g !== temp) saveLocal(); render();
   }
@@ -402,6 +558,8 @@ function route() {
   $("openMenu").hidden = !cloud.user;
   $("menuPanel").hidden = !menuOpen;
   $("openMenu").setAttribute("aria-expanded", String(menuOpen));
+  if (!GAME_VIEWS[v] && !$("playMode").hidden) closePlayMode();
+  syncWake();
 }
 window.addEventListener("hashchange", () => { menuOpen = false; render(); if (currentView() === "speler") renderPlayer(location.hash.slice(8)); window.scrollTo({ top: 0 }); });
 $("openMenu").onclick = () => setMenu(!menuOpen);
@@ -472,6 +630,86 @@ function myStats() {
   s0.l = Math.max(0, s0.gp - s0.w);
   return s0;
 }
+// Statistieken over tijd: per sessie het winstpercentage, beste partner, winstreeks en onderlinge resultaten
+function myTimeline() {
+  const rows = [];
+  allGames().forEach(g => {
+    const me = myPid(g); if (!me) return;
+    g.sessions.forEach(s => {
+      const i = s.duos.findIndex(d => d.members.includes(me)); if (i < 0) return;
+      const own = Number(s.scores[me]) || 0, gp = Math.max(gamesPlayed(s), own), r = matchResult(s);
+      const partner = s.duos[i].members.find(x => x !== me);
+      rows.push({ date: s.date, game: g.name, w: own, gp, res: r === -1 ? "d" : r === i ? "w" : "l",
+        partner: partner ? pname(g, partner) : "", opp: duoName(g, s.duos[1 - i]) });
+    });
+  });
+  return rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+function statsOf(rows) {
+  const trend = rows.slice(-12).map(r => ({ d: r.date, p: r.gp ? Math.round(100 * r.w / r.gp) : 0 }));
+  const by = {};
+  rows.forEach(r => { if (!r.partner) return; const e = by[r.partner] = by[r.partner] || { name: r.partner, n: 0, w: 0, gp: 0 }; e.n++; e.w += r.w; e.gp += r.gp; });
+  const parts = Object.values(by).filter(e => e.gp > 0);
+  const best = parts.filter(e => e.n >= 2).sort((a, b) => b.w / b.gp - a.w / a.gp || b.n - a.n)[0] || parts.sort((a, b) => b.n - a.n)[0];
+  let cur = 0, top = 0, run = 0;
+  rows.forEach(r => { run = r.res === "w" ? run + 1 : 0; top = Math.max(top, run); });
+  for (let k = rows.length - 1; k >= 0 && rows[k].res === "w"; k--) cur++;
+  const h = {};
+  rows.forEach(r => { const e = h[r.opp] = h[r.opp] || { name: r.opp, w: 0, d: 0, l: 0 }; e[r.res]++; });
+  const h2h = Object.values(h).sort((a, b) => (b.w + b.d + b.l) - (a.w + a.d + a.l)).slice(0, 4);
+  return { trend, best: best ? { name: best.name, n: best.n, p: Math.round(100 * best.w / best.gp) } : null, streak: { cur, top }, h2h };
+}
+// lijngrafiek van het winstpercentage per sessie (één reeks, dus geen legenda)
+const TC = { W: 320, H: 150, L: 34, R: 40, T: 14, B: 26 };
+function trendChart(trend) {
+  if (!trend || trend.length < 2) return `<p class="hint">${esc(t("st.fewData"))}</p>`;
+  const { W, H, L, R, T, B } = TC, n = trend.length;
+  const x = k => L + (W - L - R) * (k / (n - 1)), y = p => T + (H - T - B) * (1 - p / 100);
+  const day = d => { const z = new Date(d); return isNaN(z) ? "" : z.toLocaleDateString(locale(), { day: "numeric", month: "short" }); };
+  const pts = trend.map((r, k) => [x(k), y(r.p)]);
+  const line = pts.map((q, k) => (k ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join(" ");
+  const area = line + ` L${pts[n - 1][0].toFixed(1)} ${y(0)} L${pts[0][0].toFixed(1)} ${y(0)} Z`;
+  const grid = [0, 50, 100].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="tc-grid"/><text x="${L - 6}" y="${y(v) + 4}" class="tc-ax" text-anchor="end">${v}%</text>`).join("");
+  const last = trend[n - 1], lp = pts[n - 1];
+  const edge = k => k <= 0 ? L : k >= n ? W - R : (pts[k - 1][0] + pts[k][0]) / 2;
+  const hits = trend.map((r, k) => `<rect class="tc-hit" x="${edge(k).toFixed(1)}" y="${T}" width="${(edge(k + 1) - edge(k)).toFixed(1)}" height="${H - T - B}" data-k="${k}"/>`).join("");
+  const rows = trend.map(r => `<tr><td>${esc(day(r.d))}</td><td>${r.p}%</td></tr>`).join("");
+  return `<div class="tchart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("st.aria", { n, p: last.p }))}">
+    ${grid}<path d="${area}" class="tc-area"/><path d="${line}" class="tc-line"/>
+    <line class="tc-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
+    <circle class="tc-dot tc-hov" r="4" cx="0" cy="0" visibility="hidden"/>
+    <circle class="tc-dot" r="4" cx="${lp[0].toFixed(1)}" cy="${lp[1].toFixed(1)}"/>
+    <text x="${(lp[0] + 8).toFixed(1)}" y="${(lp[1] + 4).toFixed(1)}" class="tc-end">${last.p}%</text>
+    <text x="${L}" y="${H - 6}" class="tc-ax">${esc(day(trend[0].d))}</text><text x="${W - R}" y="${H - 6}" class="tc-ax" text-anchor="end">${esc(day(last.d))}</text>
+    ${hits}</svg><div class="tc-tip" hidden></div>
+    <table class="sr-only"><caption>${esc(t("st.chart"))}</caption><tr><th>${esc(t("st.date"))}</th><th>%</th></tr>${rows}</table></div>`;
+}
+function wireChart(box, trend) {
+  const svg = box.querySelector(".tchart svg"); if (!svg) return;
+  const tip = box.querySelector(".tc-tip"), cross = svg.querySelector(".tc-cross"), hov = svg.querySelector(".tc-hov");
+  const day = d => { const z = new Date(d); return isNaN(z) ? "" : z.toLocaleDateString(locale(), { day: "numeric", month: "long" }); };
+  const { W, H, L, R, T, B } = TC, n = trend.length;
+  const show = k => {
+    const px = L + (W - L - R) * (k / (n - 1)), py = T + (H - T - B) * (1 - trend[k].p / 100);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+    hov.setAttribute("cx", px); hov.setAttribute("cy", py); hov.setAttribute("visibility", "visible");
+    tip.hidden = false; tip.textContent = t("st.tip", { d: day(trend[k].d), p: trend[k].p });
+    const box = tip.parentElement.getBoundingClientRect(), want = box.width * px / W - tip.offsetWidth / 2;
+    tip.style.left = Math.max(4, Math.min(box.width - tip.offsetWidth - 4, want)) + "px";
+  };
+  const hide = () => { cross.setAttribute("visibility", "hidden"); hov.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  svg.querySelectorAll(".tc-hit").forEach(r => { r.addEventListener("pointerenter", () => show(+r.dataset.k)); r.addEventListener("pointerdown", () => show(+r.dataset.k)); });
+  svg.addEventListener("pointerleave", hide);
+}
+function statsHtml(st) {
+  if (!st) return "";
+  const h2h = (st.h2h || []).map(e => `<li><span>${esc(t("st.vs", { name: e.name }))}</span><b>${e.w}–${e.d}–${e.l}</b></li>`).join("");
+  return trendChart(st.trend) + `<ul class="pllist stl">
+    ${st.best ? `<li><span>${esc(t("st.best"))}<small>${esc(t("st.bestSub", { n: nn(st.best.n, "n.session", "n.sessions") }))}</small></span><b>${esc(st.best.name)} · ${st.best.p}%</b></li>` : ""}
+    <li><span>${esc(t("st.streak"))}<small>${esc(t("st.streakSub", { n: st.streak ? st.streak.top : 0 }))}</small></span><b>${st.streak ? st.streak.cur : 0}</b></li>
+    </ul>${h2h ? `<p class="hint sth">${esc(t("st.h2h"))}</p><ul class="pllist stl">${h2h}</ul>` : ""}`;
+}
+
 function renderStart() {
   const u = cloud.user;
   $("profileIn").hidden = !u; $("profileOut").hidden = !!u;
@@ -485,7 +723,11 @@ function renderStart() {
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
+  const st = statsOf(myTimeline());
+  $("myStatsBox").hidden = !st.trend.length;
+  $("myStats").innerHTML = statsHtml(st); wireChart($("myStats"), st.trend);
   renderMates();
+  renderNotify();
 }
 $("tryBtn").onclick = () => showNewGame();
 
@@ -523,7 +765,8 @@ function buildProfile() {
   });
   recent.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   return { name: u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden, peers: [...peers].sort(),
-    stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8) };
+    stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8),
+    over: statsOf(myTimeline()) };
 }
 function schedulePublish() {
   if (!cloud.user || !cloud.profileLoaded) return;
@@ -582,6 +825,8 @@ async function renderPlayer(uid) {
   const day = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }); };
   $("plRecent").innerHTML = (p.recent || []).length ? p.recent.map(x => `<li><span>${esc(t("pl.vs", { duo: x.duo, opp: x.opp }))}<small>${esc(day(x.date))} · ${esc(x.game)}</small></span><span class="res ${x.res}">${esc(t("pl." + x.res))} ${esc(x.sc)}</span></li>`).join("")
     : `<li>${esc(t("pl.none"))}</li>`;
+  $("plStatsBox").hidden = !(p.over && p.over.trend && p.over.trend.length);
+  $("plStats").innerHTML = p.over ? statsHtml(p.over) : ""; if (p.over) wireChart($("plStats"), p.over.trend);
   $("plMsg").textContent = p.updated ? t("pl.updated", { d: day(p.updated) }) : "";
   $("plBody").hidden = false;
 }
@@ -715,9 +960,11 @@ function render() {
   route();
   document.title = g && GAME_VIEWS[currentView()] ? g.name + " · Padel Games" : t("doc.title");
   renderStart();
+  renderInstall();
   renderGames();
   renderMenu(g);
   if (!g) return;
+  padelState(g.live);
   const L = g.live, sc = L.scores, inPlay = playing(g), P = g.players.filter(p => inPlay.includes(p.id));
   const bench = g.players.filter(p => !inPlay.includes(p.id));
   $("benched").hidden = !bench.length;
@@ -768,7 +1015,11 @@ function render() {
       // naam blijft leesbaar (mag over twee regels); een onzichtbare keuzelijst ligt erover
       head = `${i === 1 ? `<span class="tpick">${esc(t("stand.opponent"))}</span>` : ""}<div class="tpickwrap"><div class="tname">${esc(tname(g, i))} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(i === 1 ? t("stand.opponent") : t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
     }
-    d.innerHTML = `${head}<div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${esc(lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games"))}</div><div class="ctrl"><button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: tname(g, i) }))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: tname(g, i) }))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
+    const pm = padelMode(g), k = i ? "b" : "a";
+    const score = pm ? ptLabel(g, i) : tot[i];
+    const tag = pm ? t("pd.sub", { g: L.set[k], s: setsWon(L, i), t: tot[i] })
+      : lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games");
+    d.innerHTML = `${head}<div class="tscore" aria-live="polite">${score}</div><div class="tag">${esc(tag)}</div><div class="ctrl${pm ? " one" : ""}">${pm ? "" : `<button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: tname(g, i) }))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button>`}<button class="plus" type="button" aria-label="${esc(t(pm ? "aria.point" : "aria.plus", { name: tname(g, i) }))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
     const sel = d.querySelector(".duosel");
     if (sel) sel.onchange = () => {
       const key = sel.value;
@@ -779,12 +1030,8 @@ function render() {
       });
     };
     // een game voor het duo telt ook voor beide spelers van dat duo
-    d.querySelector(".plus").onclick = () => mutate(x => {
-      if (x.live.locked) return;
-      x.live.teamScores[i]++; x.live.history.push("team:" + i);
-      x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
-    });
-    d.querySelector(".minus").onclick = () => mutate(x => {
+    d.querySelector(".plus").onclick = () => duoPlus(i);
+    if (d.querySelector(".minus")) d.querySelector(".minus").onclick = () => mutate(x => {
       if (x.live.locked || !(x.live.teamScores[i] > 0)) return;
       x.live.teamScores[i]--; const k = x.live.history.lastIndexOf("team:" + i); if (k > -1) x.live.history.splice(k, 1);
       x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
@@ -794,6 +1041,10 @@ function render() {
   });
 
   $("undo").disabled = L.history.length === 0;
+  renderScoring(g, canPick);
+  const lastS = g.sessions[0];
+  $("shareLast").hidden = !(lastS && isFresh(g) && Date.now() - new Date(lastS.date).getTime() < 3 * 3600e3);
+  renderPlayMode(g);
   saveRefresh(g);
   renderRank(g);
   renderArchive(g);
@@ -923,7 +1174,7 @@ function renderArchive(g) {
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
     el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
-      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>
+      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}<button type="button" class="mshare">${esc(t("img.share"))}</button>
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>${esc(t("m.askDelete"))}</span><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></div>
@@ -933,6 +1184,7 @@ function renderArchive(g) {
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
+    el.querySelector(".mshare").onclick = () => shareResult(g, s);
     if (!own) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
@@ -1099,26 +1351,126 @@ async function deleteGame(g, fail) {
   return true;
 }
 
-// ---------- Knoppen van de stand ----------
-$("undo").onclick = () => mutate(x => {
-  if (x.live.locked) return;
-  const n = x.live.history.pop();
-  if (n && n.startsWith("team:")) {
-    const i = +n.slice(5);
-    if (x.live.teamScores[i] > 0) x.live.teamScores[i]--;
-    x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
+// ---------- Telling kiezen, sets, wisselvoorstel ----------
+function renderScoring(g, canPick) {
+  const L = g.live, fresh = isFresh(g) && !L.sets.length && !(L.set.a || L.set.b);
+  $("modeGames").checked = !padelMode(g); $("modePadel").checked = padelMode(g);
+  $("modeGames").disabled = $("modePadel").disabled = !fresh;
+  $("goldenRow").hidden = !padelMode(g);
+  $("golden").checked = g.golden !== false; $("golden").disabled = !fresh;
+  $("modeHint").hidden = fresh;
+  const st = padelMode(g) ? setsText(L.sets, L.set) : "";
+  $("setsLine").hidden = !st;
+  $("setsLine").textContent = st ? (isTiebreak(L) ? t("pd.tb") + " · " : "") + t("pd.sets", { list: st }) : "";
+  // eerlijke wissel: welke twee duo's speelden het minst tegen elkaar?
+  let tip = null;
+  if (canPick) {
+    const cnt = {}, last = {}, pk = (a, b) => [a, b].sort().join("|");
+    g.sessions.forEach((s, n) => { const k = pk(duoKey(s.duos[0]), duoKey(s.duos[1])); cnt[k] = (cnt[k] || 0) + 1; if (!(k in last)) last[k] = n; });
+    for (let a = 0; a < g.teams.length; a++) for (let b = a + 1; b < g.teams.length; b++) {
+      const k = pk(duoKey(g.teams[a]), duoKey(g.teams[b])), c = cnt[k] || 0, r = k in last ? last[k] : 1e9;
+      if (!tip || c < tip.c || (c === tip.c && r > tip.r)) tip = { a: g.teams[a], b: g.teams[b], c, r };
+    }
+    const cur = pk(duoKey(L.duos[0]), duoKey(L.duos[1]));
+    if (tip && pk(duoKey(tip.a), duoKey(tip.b)) === cur) tip = null;
   }
-  else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
+  $("rotBox").hidden = !tip;
+  if (tip) {
+    $("rotText").textContent = t("rot.hint", { a: duoName(g, tip.a), b: duoName(g, tip.b) });
+    $("rotUse").onclick = () => mutate(x => { if (!isFresh(x)) return; x.live.duos = [clone(tip.a), clone(tip.b)]; });
+  }
+}
+document.querySelectorAll('input[name="scoreMode"]').forEach(r => r.onchange = () => {
+  const v = r.value; mutate(x => { if (!isFresh(x)) return; x.scoring = v; padelState(x.live); x.live.pts = { a: 0, b: 0 }; x.live.set = { a: 0, b: 0 }; x.live.sets = []; });
 });
+$("golden").onchange = () => { const v = $("golden").checked; mutate(x => { if (isFresh(x)) x.golden = v; }); };
+
+// ---------- Spelmodus: twee grote vlakken om te tikken ----------
+function renderPlayMode(g) {
+  if ($("playMode").hidden || !g) return;
+  const L = g.live, pm = padelMode(g);
+  [0, 1].forEach(i => {
+    const b = $("pm" + i), k = i ? "b" : "a";
+    b.querySelector(".pm-name").textContent = tname(g, i);
+    b.querySelector(".pm-score").textContent = pm ? ptLabel(g, i) : L.teamScores[i];
+    b.querySelector(".pm-sub").textContent = pm ? t("pd.sub", { g: L.set[k], s: setsWon(L, i), t: L.teamScores[i] }) : t("pm.tapGame");
+  });
+  $("pmSets").textContent = pm ? setsText(L.sets, L.set) : "";
+  $("pmUndo").disabled = L.history.length === 0;
+}
+function openPlayMode() {
+  $("playMode").hidden = false; document.body.classList.add("noscroll");
+  const el = document.documentElement;
+  try { if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().catch(() => {}); } catch (e) {}
+  renderPlayMode(current()); syncWake();
+}
+function closePlayMode() {
+  $("playMode").hidden = true; document.body.classList.remove("noscroll");
+  try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) {}
+  syncWake();
+}
+$("playBtn").onclick = openPlayMode;
+$("pmClose").onclick = closePlayMode;
+$("pm0").onclick = () => duoPlus(0);
+$("pm1").onclick = () => duoPlus(1);
+$("pmUndo").onclick = () => { mutate(undoLast); vibrate(); };
+
+// ---------- Uitslag delen als afbeelding ----------
+function resultImage(g, s) {
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1080;
+  const x = c.getContext("2d"), F = "'Barlow Condensed','Arial Narrow',sans-serif", B = "Barlow,system-ui,sans-serif";
+  const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+  x.fillStyle = "#1f6f63"; x.fillRect(0, 0, 1080, 1080);
+  x.fillStyle = "#d9e93a"; x.beginPath(); x.arc(940, 140, 64, 0, 2 * Math.PI); x.fill();
+  x.fillStyle = "#fff"; x.font = `800 64px ${F}`; x.fillText("PADEL GAMES", 80, 140);
+  const d = new Date(s.date);
+  x.font = `600 40px ${B}`; x.globalAlpha = .85;
+  x.fillText(g.name + (isNaN(d) ? "" : " · " + d.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" })), 80, 205);
+  x.globalAlpha = 1;
+  const r = matchResult(s), sc = s.teamScores.some(v => v > 0) ? s.teamScores : s.duos.map(dd => dd.members.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0));
+  const fit = (txt, max, size) => { let z = size; do { x.font = `800 ${z}px ${F}`; z -= 4; } while (x.measureText(txt).width > max && z > 30); };
+  [0, 1].forEach(i => {
+    const y0 = 330 + i * 290, win = r === i, nm = duoName(g, s.duos[i]).toUpperCase();
+    x.fillStyle = win ? "rgba(217,233,58,.18)" : "rgba(255,255,255,.08)"; rr(60, y0, 960, 250, 28); x.fill();
+    x.fillStyle = "#fff"; fit(nm, 620, 72); x.fillText(nm, 110, y0 + 110);
+    x.font = `600 36px ${B}`; x.globalAlpha = .85; x.fillText(win ? t("img.win") : r === -1 ? t("m.draw") : "", 110, y0 + 175); x.globalAlpha = 1;
+    x.fillStyle = win ? "#d9e93a" : "#fff"; x.font = `800 190px ${F}`; x.textAlign = "right"; x.fillText(String(sc[i]), 960, y0 + 195); x.textAlign = "left";
+  });
+  x.fillStyle = "#fff"; x.font = `600 38px ${B}`;
+  if (Array.isArray(s.sets) && s.sets.length) x.fillText(t("pd.sets", { list: setsText(s.sets) }), 80, 960);
+  x.globalAlpha = .7; x.font = `600 30px ${B}`; x.fillText("mdrobalo.github.io/Padel-score", 80, 1020); x.globalAlpha = 1;
+  return c;
+}
+async function shareResult(g, s) {
+  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) {}
+  const c = resultImage(g, s);
+  const blob = await new Promise(res => c.toBlob(res, "image/png"));
+  const file = new File([blob], "padel-uitslag.png", { type: "image/png" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: g.name }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "padel-uitslag.png";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$("shareLast").onclick = () => { const g = current(); if (g && g.sessions[0]) shareResult(g, g.sessions[0]); };
+
+// ---------- Knoppen van de stand ----------
+$("undo").onclick = () => mutate(undoLast);
 function newSession() {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
-    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] });
+    if (any) {
+      const s = { id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] };
+      if (padelMode(x)) { const all = [...L.sets]; if (L.set.a || L.set.b) all.push({ ...L.set }); if (all.length) s.sets = all; }
+      if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
+      x.sessions.unshift(s);
+    }
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
+    L.pts = { a: 0, b: 0 }; L.set = { a: 0, b: 0 }; L.sets = [];
   });
   notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
