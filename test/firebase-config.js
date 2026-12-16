@@ -7,5 +7,7 @@ window.PADEL_FIREBASE = {
   projectId: "padel-games-2ea64",
   storageBucket: "padel-games-2ea64.firebasestorage.app",
   messagingSenderId: "948075801806",
-  appId: "1:948075801806:web:b40a0ec9376b90cd5ff49f"
+  appId: "1:948075801806:web:b40a0ec9376b90cd5ff49f",
+  // Voor snel inloggen via Google's eigen venster (niet geheim)
+  googleClientId: "948075801806-j7n06cdu2lnn0pjftpiju2hl4h2gjgf0.apps.googleusercontent.com"
 };
