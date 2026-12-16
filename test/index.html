@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612161442">
+<link rel="stylesheet" href="style.css?v=202612161720">
 </head>
 <body>
 <div class="wrap">
@@ -56,6 +56,7 @@
       <div class="bar" id="gameTools">
         <button id="renameBtn" type="button" data-i18n="tools.players">Spelers en duo's</button>
         <button id="shareBtn" type="button" data-i18n="tools.share">Deellink kopiëren</button>
+        <label class="field clubfield"><span data-i18n="book.club">Vaste club voor dit spel</span><select id="clubSel"></select></label>
         <button id="saveBtn" type="button" class="primary" data-i18n="tools.save">Inloggen en opslaan</button>
         <button id="deleteGame" type="button" class="danger-outline" data-i18n="tools.delete">Spel verwijderen</button>
       </div>
@@ -94,6 +95,13 @@
       <div class="mates" id="matesBox">
         <h3 data-i18n="mates.title">Medespelers</h3>
         <div class="matelist" id="mateList"></div>
+        <h3 data-i18n="fol.title">Volgend</h3>
+        <div class="matelist" id="followList"></div>
+        <label class="sr-only" for="playerSearch" data-i18n="srch.label">Spelers zoeken</label>
+        <input type="search" id="playerSearch" class="psearch" autocomplete="off" data-i18n-ph="srch.ph" placeholder="Zoek spelers op naam">
+        <div class="sresults" id="searchResults" aria-live="polite"></div>
+        <label class="check"><input type="checkbox" id="findable"><span data-i18n="fol.findable">Vindbaar voor andere spelers (zoeken, volgen en je profiel bekijken)</span></label>
+        <div class="field" id="searchNameRow" hidden><label for="searchName" data-i18n="fol.nameLbl">Zoeknaam</label><input id="searchName" maxlength="40" autocomplete="nickname"></div>
         <label class="check" id="notifyRow" hidden><input type="checkbox" id="notifyChk"><span data-i18n="nt.toggle">Meldingen op dit apparaat als iemand een sessie opslaat</span></label>
         <label class="check"><input type="checkbox" id="profVisible"><span data-i18n="prof.visible">Mijn profiel is zichtbaar voor medespelers</span></label>
       </div>
@@ -113,6 +121,7 @@
       <span id="installText"></span>
       <button type="button" class="primary" id="installBtn" hidden data-i18n="inst.btn">Installeren</button>
     </div>
+    <div class="bookbox" id="bookBox"><h3 data-i18n="book.title">Baan boeken</h3><div class="clubs" id="clubList"></div></div>
     <a class="manual" href="../handleiding.html" data-i18n="start.manual">Handleiding: zo werkt de app</a>
     <p class="legal"><a href="privacy.html" data-i18n="start.privacy">Privacyverklaring</a></p>
   </section>
@@ -126,6 +135,7 @@
     <div id="plBody" hidden>
       <div class="kpis four" id="plKpis"></div>
       <p class="hint" id="plPct"></p>
+      <button type="button" id="plFollow" class="primary" hidden></button>
       <div class="statsbox" id="plStatsBox" hidden><h3 data-i18n="st.title">Statistieken</h3><div id="plStats"></div></div>
       <h3 data-i18n="pl.games">Per spel</h3>
       <ul class="pllist" id="plGames"></ul>
@@ -178,6 +188,7 @@
     <label class="check" id="goldenRow" hidden><input type="checkbox" id="golden" checked><span data-i18n="pd.golden">Golden point bij 40-40</span></label>
     <p class="hint" id="modeHint" hidden data-i18n="pd.modeHint"></p>
     <button type="button" class="playbtn" id="playBtn" data-i18n="pm.open">Spelmodus: grote knoppen</button>
+    <a class="playbtn bookbtn" id="bookBtn" hidden target="_blank" rel="noopener"></a>
     <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
     <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
     <div class="rot" id="rotBox" hidden><span id="rotText"></span><button type="button" id="rotUse" data-i18n="rot.use">Gebruik voorstel</button></div>
@@ -231,8 +242,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612161442"></script>
-<script src="i18n.js?v=202612161442"></script>
-<script src="app.js?v=202612161442"></script>
+<script src="firebase-config.js?v=202612161720"></script>
+<script src="i18n.js?v=202612161720"></script>
+<script src="app.js?v=202612161720"></script>
 </body>
 </html>

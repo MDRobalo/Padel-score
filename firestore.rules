@@ -39,7 +39,7 @@ service cloud.firestore {
     // (uid staat in peers) zolang het profiel niet verborgen is.
     match /profiles/{userId} {
       allow read: if signedIn() && (uid() == userId
-        || (resource.data.hidden == false && uid() in resource.data.peers));
+        || (resource.data.hidden == false && (uid() in resource.data.peers || resource.data.get('public', false) == true)));
       allow create, update: if signedIn() && uid() == userId;
       allow delete: if signedIn() && uid() == userId;
     }
@@ -56,6 +56,22 @@ service cloud.firestore {
         && request.resource.data.v is string && request.resource.data.v.size() <= 40
         && request.resource.data.at is int;
       allow read, update, delete: if false;
+    }
+
+    // Zoeken: wie vindbaar is, staat hier met een zelfgekozen zoeknaam. Iedere ingelogde speler mag zoeken;
+    // alleen de speler zelf mag zijn eigen vermelding aanmaken, wijzigen of verwijderen.
+    match /directory/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['name', 'tokens', 'updated'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.tokens is list && request.resource.data.tokens.size() <= 80;
+      allow delete: if signedIn() && uid() == userId;
+    }
+
+    // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.
+    match /follows/{userId} {
+      allow read, write: if signedIn() && uid() == userId;
     }
   }
 }

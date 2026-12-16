@@ -379,6 +379,7 @@ async function deleteAccount() {
     }
     clearTimeout(cloud.pubTimer);
     await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
+    await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
     saveLocal();
@@ -412,7 +413,7 @@ async function onAuth() {
       });
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
-  loadOwnProfile();
+  loadOwnProfile(); loadSocial();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -728,8 +729,93 @@ function renderStart() {
   $("myStats").innerHTML = statsHtml(st); wireChart($("myStats"), st.trend);
   renderMates();
   renderNotify();
+  renderSocial();
 }
 $("tryBtn").onclick = () => showNewGame();
+
+// ---------- Baan boeken: doorlinken naar het boekingsplatform van de club ----------
+const CLUBS = [
+  { id: "terbregge", name: "Padelclub Terbregge", via: "Padelclub Rotterdam", url: "https://player.padelos.co/club/216886" },
+  { id: "lakeseven", name: "Lake Seven", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/77405" },
+  { id: "racketsport", name: "Racket Sport Schiedam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/88000" },
+  { id: "vanvliet", name: "T.V. Van Vliet", via: "KNLTB Meet & Play", url: "https://www.meetandplay.nl/club/76240" },
+];
+const clubLink = c => `<a class="club" href="${esc(c.url)}" target="_blank" rel="noopener"><span>${esc(c.name)}<small>${esc(t("book.via", { via: c.via }))}</small></span><b aria-hidden="true">↗</b></a>`;
+function renderBooking() {
+  $("clubList").innerHTML = CLUBS.map(clubLink).join("");
+  const g = current(), c = g && CLUBS.find(x => x.id === g.club);
+  $("bookBtn").hidden = !c;
+  if (c) { $("bookBtn").href = c.url; $("bookBtn").textContent = t("book.at", { name: c.name }); }
+  $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + CLUBS.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
+  $("clubSel").value = g && g.club ? g.club : "";
+}
+$("clubSel").onchange = () => { const v = $("clubSel").value; mutate(x => { x.club = v || null; }); };
+
+// ---------- Spelers zoeken en volgen ----------
+// Wie "vindbaar" aanzet, komt met een zelfgekozen zoeknaam in directory/<uid>; dan mag iedere ingelogde
+// speler hem vinden, volgen en zijn profiel zien. Standaard staat dit uit.
+const dirRef = uid => cloud.db.collection("directory").doc(uid);
+const folRef = uid => cloud.db.collection("follows").doc(uid);
+const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function nameTokens(name) {
+  const set = new Set();
+  norm(name).split(/[^a-z0-9]+/).filter(Boolean).forEach(w => { for (let k = 2; k <= Math.min(w.length, 12); k++) set.add(w.slice(0, k)); });
+  return [...set].slice(0, 80);
+}
+cloud.follows = [];
+async function loadSocial() {
+  const u = cloud.user; if (!u) return;
+  try { const d = await dirRef(u.uid).get(); cloud.findable = d.exists; cloud.searchName = d.exists ? d.data().name : ""; } catch (e) { cloud.findable = false; }
+  try { const d = await folRef(u.uid).get(); cloud.follows = d.exists ? (d.data().list || []) : []; } catch (e) { cloud.follows = []; }
+  renderSocial();
+}
+function renderSocial() {
+  if (!cloud.user) return;
+  $("findable").checked = !!cloud.findable;
+  $("searchNameRow").hidden = !cloud.findable;
+  if (document.activeElement !== $("searchName")) $("searchName").value = cloud.searchName || cloud.user.displayName || "";
+  $("followList").innerHTML = cloud.follows.length ? cloud.follows.map(f => `<a class="mate" href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>`).join("")
+    : `<p class="hint">${esc(t("fol.none"))}</p>`;
+}
+async function saveFindable() {
+  const u = cloud.user; if (!u) return;
+  const name = ($("searchName").value || u.displayName || "").trim().slice(0, 40);
+  try {
+    if (cloud.findable && name) { await dirRef(u.uid).set({ name, tokens: nameTokens(name), updated: Date.now() }); cloud.searchName = name; }
+    else await dirRef(u.uid).delete();
+  } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  cloud.pubKey = null; publishProfile(); renderSocial();
+}
+$("findable").onchange = () => { cloud.findable = $("findable").checked; saveFindable(); };
+$("searchName").onchange = () => { if (cloud.findable) saveFindable(); };
+async function toggleFollow(uid, name) {
+  const me = cloud.user; if (!me || uid === me.uid) return;
+  const has = cloud.follows.some(f => f.uid === uid);
+  cloud.follows = has ? cloud.follows.filter(f => f.uid !== uid) : [...cloud.follows, { uid, name: String(name || "").slice(0, 40) }].slice(0, 200);
+  renderSocial(); runSearch(true);
+  try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
+  catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+}
+let searchTimer = null, lastQ = "";
+async function runSearch(again) {
+  const q = norm($("playerSearch").value).trim();
+  if (!again && q === lastQ) return; lastQ = q;
+  const box = $("searchResults");
+  if (q.length < 2 || !cloud.user) { box.innerHTML = ""; return; }
+  const first = q.split(/[^a-z0-9]+/).filter(Boolean)[0] || q;
+  let rows = [];
+  try {
+    const qs = await cloud.db.collection("directory").where("tokens", "array-contains", first.slice(0, 12)).limit(20).get();
+    rows = qs.docs.map(d => ({ uid: d.id, name: d.data().name })).filter(r => r.uid !== cloud.user.uid && norm(r.name).includes(q.length > 12 ? q.slice(0, 12) : q.replace(/\s+/g, " ")));
+  } catch (e) { box.innerHTML = `<p class="hint">${esc(t("srch.fail"))}</p>`; return; }
+  if (norm($("playerSearch").value).trim() !== q) return;
+  box.innerHTML = rows.length ? rows.map(r => {
+    const on = cloud.follows.some(f => f.uid === r.uid);
+    return `<div class="sres"><a href="#speler-${esc(r.uid)}">${esc(r.name)}</a><button type="button" class="${on ? "" : "primary"}" data-uid="${esc(r.uid)}" data-name="${esc(r.name)}">${esc(t(on ? "fol.following" : "fol.follow"))}</button></div>`;
+  }).join("") : `<p class="hint">${esc(t("srch.none"))}</p>`;
+  box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = () => toggleFollow(b.dataset.uid, b.dataset.name));
+}
+$("playerSearch").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(false), 300); };
 
 // ---------- Profielen van medespelers ----------
 // Elke speler zet een samenvatting van zijn eigen resultaten in profiles/<uid>. Alleen medespelers
@@ -764,7 +850,8 @@ function buildProfile() {
     });
   });
   recent.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  return { name: u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden, peers: [...peers].sort(),
+  return { name: (cloud.findable && cloud.searchName) || u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden,
+    public: !!cloud.findable, peers: [...peers].sort(),
     stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8),
     over: statsOf(myTimeline()) };
 }
@@ -806,7 +893,7 @@ function renderMates() {
   $("profVisible").checked = !cloud.profileHidden;
 }
 async function renderPlayer(uid) {
-  const m = mates().find(x => x.uid === uid), fallback = m ? m.name : "";
+  const m = mates().find(x => x.uid === uid) || cloud.follows.find(x => x.uid === uid), fallback = m ? m.name : "";
   $("plName").textContent = fallback; $("plAvatar").textContent = fallback.charAt(0).toUpperCase();
   $("plBody").hidden = true; $("plMsg").textContent = t("pl.loading");
   if (!cloud.user) return;
@@ -825,6 +912,10 @@ async function renderPlayer(uid) {
   const day = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }); };
   $("plRecent").innerHTML = (p.recent || []).length ? p.recent.map(x => `<li><span>${esc(t("pl.vs", { duo: x.duo, opp: x.opp }))}<small>${esc(day(x.date))} · ${esc(x.game)}</small></span><span class="res ${x.res}">${esc(t("pl." + x.res))} ${esc(x.sc)}</span></li>`).join("")
     : `<li>${esc(t("pl.none"))}</li>`;
+  const fb = $("plFollow"), on = cloud.follows.some(f => f.uid === uid);
+  fb.hidden = !p.public || uid === cloud.user.uid;
+  fb.textContent = t(on ? "fol.following" : "fol.follow"); fb.className = on ? "" : "primary";
+  fb.onclick = async () => { await toggleFollow(uid, p.name); renderPlayer(uid); };
   $("plStatsBox").hidden = !(p.over && p.over.trend && p.over.trend.length);
   $("plStats").innerHTML = p.over ? statsHtml(p.over) : ""; if (p.over) wireChart($("plStats"), p.over.trend);
   $("plMsg").textContent = p.updated ? t("pl.updated", { d: day(p.updated) }) : "";
@@ -961,6 +1052,7 @@ function render() {
   document.title = g && GAME_VIEWS[currentView()] ? g.name + " · Padel Games" : t("doc.title");
   renderStart();
   renderInstall();
+  renderBooking();
   renderGames();
   renderMenu(g);
   if (!g) return;

@@ -355,3 +355,21 @@ body.noscroll{overflow:hidden}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .mshare{margin-top:8px;padding:6px 12px;font-size:.85rem;font-weight:600;border-radius:10px}
 .legal{margin:0;text-align:center;font-size:.85rem}.legal a{color:var(--muted)}
+
+/* Baan boeken */
+.bookbox h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:4px 0 8px;color:var(--court)}
+.clubs{display:flex;flex-direction:column;gap:8px}
+.club{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:inherit;text-decoration:none;font-weight:600}
+.club small{display:block;font-weight:400;color:var(--muted);font-size:.82rem}
+.club b{color:var(--court);font-size:1.1rem}
+a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border-box}
+.clubfield{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.clubfield select{padding:10px;border-radius:10px}
+/* Spelers zoeken en volgen */
+.psearch{width:100%;box-sizing:border-box;margin-top:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:1rem}
+.sresults{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.sres{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.sres a{color:inherit;font-weight:600;text-decoration:none}
+.sres button{padding:8px 14px;border-radius:10px;font-weight:600}
+#plFollow{margin:6px 0 4px;padding:10px 18px;border-radius:12px;font-weight:700}
+#searchNameRow{margin-top:8px}
