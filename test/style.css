@@ -497,3 +497,22 @@ body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #
 .saveclub label{display:block;font-weight:600;font-size:.95rem}.saveclub select,.eclub select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);width:100%;min-width:0;box-sizing:border-box}.saveclub small{display:block;margin-top:4px}
 .sdup{font-size:.85rem;color:var(--muted);font-weight:600;white-space:nowrap}
 .gform label.check.full{flex-direction:row;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font-size:1rem;color:var(--fg)}.gform label.check.full input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--court)}
+.atiles{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
+@media(min-width:620px){.atiles{grid-template-columns:repeat(4,1fr)}}
+.atile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.atile b{display:block;font-size:1.8rem;line-height:1.1;color:var(--fg)}.atile span{font-size:.85rem;color:var(--muted)}
+.achart{width:100%;height:auto;display:block}.achart text{font-size:11px;fill:var(--muted)}
+.achart .agrid{stroke:var(--line);stroke-width:1}.achart path{fill:var(--court)}.achart .abar:hover path{opacity:.8}
+.atable{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.atable table{border-collapse:collapse;width:100%;min-width:560px;font-size:.9rem}
+.atable th{text-align:left;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.atable td{padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}.atable .num{text-align:right;font-variant-numeric:tabular-nums}
+.atable small{color:var(--muted)}
+.achart text{font-size:9px}
+.alist{list-style:none;margin:0;padding:0}
+.alist li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:3px}
+.alist li:last-child{border-bottom:0}
+.auser{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.auser small,.alist li>small{color:var(--muted);font-weight:400;font-size:.85rem}
+.acount{font-size:.9rem;color:var(--muted);white-space:nowrap}.acount b{color:var(--fg);font-variant-numeric:tabular-nums}
+.adminreload{margin-top:12px;width:100%;padding:12px;border-radius:12px;border:2px solid var(--court);background:transparent;color:var(--court);font:600 1rem var(--body);cursor:pointer}

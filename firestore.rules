@@ -3,6 +3,8 @@ rules_version = '2';
 // Plak dit in Firebase: Firestore Database > Regels, en klik op Publiceren.
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Beheerder: het Google-account van de maker van de app
+    function isAdmin() { return request.auth != null && request.auth.uid == 'FEgElvIL86RqnxvSyQQ1ZDyJNwn2'; }
     function signedIn() { return request.auth != null; }
     function uid() { return request.auth.uid; }
 
@@ -114,11 +116,14 @@ service cloud.firestore {
 
     // Inloggen bijhouden: per gebruiker hoe vaak en wanneer. Alleen de gebruiker zelf schrijft zijn eigen document;
     // de beheerder bekijkt het in de Firebase-console.
+    // Gebruik per gebruiker (logins, bezoeken, bezoeken per dag). Alleen de beheerder (maker van de app) mag alles lezen.
     match /users/{userId} {
-      allow read, delete: if signedIn() && uid() == userId;
+      allow read: if signedIn() && (uid() == userId || isAdmin());
+      allow delete: if signedIn() && uid() == userId;
       allow create, update: if signedIn() && uid() == userId
-        && request.resource.data.keys().hasOnly(['name', 'logins', 'visits', 'firstLogin', 'lastLogin', 'lastVisit', 'platform'])
-        && request.resource.data.name is string && request.resource.data.name.size() <= 60;
+        && request.resource.data.keys().hasOnly(['name', 'logins', 'visits', 'firstLogin', 'lastLogin', 'lastVisit', 'platform', 'days'])
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && (!('days' in request.resource.data) || (request.resource.data.days is map && request.resource.data.days.size() <= 62));
     }
 
     // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.

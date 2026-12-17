@@ -211,6 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-17j", items: ["wn.j1"] },
   { id: "2026-12-17i", items: ["wn.i9a", "wn.i9b"] },
   { id: "2026-12-17h", items: ["wn.h1"] },
   { id: "2026-12-17g", items: ["wn.g1", "wn.g2", "wn.g3", "wn.g4", "wn.g5"] },
@@ -378,13 +379,61 @@ function initFastLogin(clientId) {
 }
 // Inloggen bijhouden (zichtbaar in de Firebase-console, collectie "users"): aantal keer ingelogd,
 // aantal bezoeken als ingelogde gebruiker, en wanneer voor het eerst en voor het laatst.
+const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+
+// ---------- Beheer: overzicht van gebruikers (alleen voor de maker) ----------
+async function renderAdmin() {
+  const box = $("adminBody"); box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
+  let users;
+  try { users = (await cloud.db.collection("users").get()).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (err) { box.innerHTML = `<p class="hint warnmsg">${esc(t("adm.fail", { msg: err.code || err.message }))}</p>`; return; }
+  const now = Date.now(), DAY = 864e5, lc = lang === "en" ? "en-GB" : "nl-NL";
+  const when = ms => {
+    if (!ms) return "–";
+    const d = new Date(ms), days = Math.floor((new Date(dayKey(now)) - new Date(dayKey(ms))) / DAY), hm = d.toLocaleTimeString(lc, { hour: "2-digit", minute: "2-digit" });
+    return days === 0 ? t("adm.today", { t: hm }) : days === 1 ? t("adm.yesterday", { t: hm }) : days < 7 ? t("adm.daysAgo", { n: days }) : d.toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" });
+  };
+  const active7 = users.filter(u => now - (u.lastVisit || 0) < 7 * DAY).length;
+  const new30 = users.filter(u => now - (u.firstLogin || 0) < 30 * DAY).length;
+  const logins = users.reduce((a, u) => a + (Number(u.logins) || 0), 0);
+  const tiles = [[users.length, "adm.users"], [active7, "adm.active7"], [new30, "adm.new30"], [logins, "adm.logins"]];
+  // actieve gebruikers per dag, laatste 30 dagen
+  const keys = Array.from({ length: 30 }, (_, i) => dayKey(now - (29 - i) * DAY));
+  const per = keys.map(k => users.filter(u => u.days && Number(u.days[k]) > 0).length);
+  const max = Math.max(1, ...per), W = 340, H = 150, padL = 18, padB = 20, bw = (W - padL - 4) / 30;
+  const yTicks = [...new Set([0, Math.ceil(max / 2), max])];
+  const bars = per.map((n, i) => { const h = n / max * (H - padB - 10), x = padL + i * bw + bw * 0.18, w = bw * 0.64, y = H - padB - h;
+    const lab = new Date(keys[i]).toLocaleDateString(lc, { weekday: "short", day: "numeric", month: "short" });
+    return `<g class="abar"><rect class="hit" x="${padL + i * bw}" y="0" width="${bw}" height="${H - padB}" fill="transparent"><title>${esc(lab)}: ${n}</title></rect>${n ? `<path d="M${x},${H - padB} V${y + 4} q0,-4 4,-4 h${w - 8} q4,0 4,4 V${H - padB} Z"><title>${esc(lab)}: ${n}</title></path>` : ""}</g>`; }).join("");
+  const grid = yTicks.map(v => { const y = H - padB - v / max * (H - padB - 10); return `<line x1="${padL}" x2="${W}" y1="${y}" y2="${y}" class="agrid"/><text x="${padL - 6}" y="${y + 4}" text-anchor="end">${v}</text>`; }).join("");
+  const xl = [0, 10, 20, 29].map(i => `<text x="${padL + i * bw + bw / 2}" y="${H - 5}" text-anchor="${i === 29 ? "end" : i === 0 ? "start" : "middle"}">${esc(new Date(keys[i]).toLocaleDateString(lc, { day: "numeric", month: "short" }))}</text>`).join("");
+  const hasDays = users.some(u => u.days);
+  const rows = users.slice().sort((a, b) => (b.lastVisit || 0) - (a.lastVisit || 0)).map(u => `<li>
+    <div class="auser"><b>${esc(u.name || t("adm.noName"))}${u.id === cloud.user.uid ? ` <small>(${esc(t("adm.you"))})</small>` : ""}</b>
+      <span class="acount"><b>${Number(u.logins) || 0}</b> ${esc(t("adm.loginsShort"))} · <b>${Number(u.visits) || 0}</b> ${esc(t("adm.visitsShort"))}</span></div>
+    <small>${esc(t("adm.lastVisit"))}: ${esc(when(u.lastVisit))} · ${esc(t("adm.lastLogin"))}: ${esc(when(u.lastLogin))}</small>
+    <small>${esc(t("adm.since", { d: u.firstLogin ? new Date(u.firstLogin).toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" }) : "–" }))} · ${esc(t(u.platform === "app" ? "adm.app" : "adm.browser"))}</small></li>`).join("");
+  box.innerHTML = `<div class="atiles">${tiles.map(([n, k]) => `<div class="atile"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("")}</div>
+    <div class="setsec"><h3>${esc(t("adm.chart"))}</h3>
+      <svg class="achart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("adm.chart"))}">${grid}${bars}${xl}</svg>
+      ${hasDays ? "" : `<p class="hint">${esc(t("adm.chartFrom"))}</p>`}</div>
+    <div class="setsec"><h3>${esc(t("adm.list"))}</h3><ul class="alist">${rows}</ul></div>
+    <button type="button" class="adminreload" id="adminReload">${esc(t("adm.reload"))}</button>`;
+  $("adminReload").onclick = renderAdmin;
+}
+
 async function trackLogin() {
   const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
   cloud.tracked = u.uid;
   const signedIn = !!cloud.justSignedIn; cloud.justSignedIn = false;
   try {
     const ref = cloud.db.collection("users").doc(u.uid), d = await ref.get(), o = d.exists ? d.data() : {}, now = Date.now();
-    await ref.set({
+    // per dag hoe vaak de app is geopend (laatste 60 dagen), voor de grafiek op de beheerpagina
+    const days = { ...(o.days && typeof o.days === "object" ? o.days : {}) }, today = dayKey(now);
+    days[today] = (Number(days[today]) || 0) + 1;
+    Object.keys(days).sort().slice(0, -60).forEach(k => delete days[k]);
+    const data = {
+      days,
       name: (u.displayName || "").slice(0, 60),
       logins: (Number(o.logins) || 0) + (signedIn || !d.exists ? 1 : 0),
       visits: (Number(o.visits) || 0) + 1,
@@ -392,7 +441,9 @@ async function trackLogin() {
       lastLogin: signedIn || !d.exists ? now : (Number(o.lastLogin) || now),
       lastVisit: now,
       platform: standalone() ? "app" : "browser",
-    });
+    };
+    // oude Firebase-regels kennen het veld "days" nog niet: dan zonder opslaan
+    try { await ref.set(data); } catch (e) { delete data.days; await ref.set(data); }
   } catch (e) {}
 }
 function loginTrouble(msg, err) {
@@ -604,13 +655,17 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", ...Object.keys(GAME_VIEWS)];
+const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", "beheer", ...Object.keys(GAME_VIEWS)];
+// beheer: alleen voor de maker van de app (zelfde ID staat in de Firebase-regels)
+const ADMIN_UIDS = ["FEgElvIL86RqnxvSyQQ1ZDyJNwn2"];
+const isAdmin = () => !!(cloud.user && ADMIN_UIDS.includes(cloud.user.uid));
 const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden", "instellingen"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
   if (!ALL_VIEWS.includes(h)) return "start";
   if (LOGIN_VIEWS.includes(h) && !cloud.user) return "start";
+  if (h === "beheer" && !isAdmin()) return "start";
   if (GAME_VIEWS[h] && !current()) return "spellen";
   return h;
 }
@@ -627,9 +682,11 @@ function route() {
   $("viewFriends").hidden = v !== "vrienden";
   $("viewStats").hidden = v !== "statistieken";
   $("viewSettings").hidden = v !== "instellingen";
+  const wasAdmin = !$("viewAdmin").hidden; $("viewAdmin").hidden = v !== "beheer";
+  if (v === "beheer" && !wasAdmin) renderAdmin();
   document.querySelectorAll(".menulinks a[data-view]").forEach(a => {
     if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-    a.hidden = LOGIN_VIEWS.includes(a.dataset.view) && !cloud.user;
+    a.hidden = (LOGIN_VIEWS.includes(a.dataset.view) && !cloud.user) || (a.dataset.view === "beheer" && !isAdmin());
   });
   if (v === "clubs") loadClubs();
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
