@@ -1,9 +1,9 @@
 // Service worker: de app opent ook zonder (goed) bereik, bijvoorbeeld op de padelbaan.
 // App-bestanden: eerst het netwerk (zodat updates direct binnenkomen), bij geen verbinding de bewaarde versie.
 // Firebase-bibliotheken en lettertypes: eerst de bewaarde versie (die veranderen niet).
-const CACHE = "padel-test-2026-12-17f";
+const CACHE = "padel-test-2026-12-17g";
 const CORE = ["./", "./index.html", "./app.js", "./i18n.js", "./style.css", "./firebase-config.js",
-  "./manifest.webmanifest", "./privacy.html", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
+  "./manifest.webmanifest", "./privacy.html", "./handleiding.html", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));

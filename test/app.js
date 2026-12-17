@@ -208,15 +208,24 @@ function notifyNew(old, fresh) {
 function renderNotify() {}
 
 // ---------- Eenmalig: wat is er nieuw ----------
-const WN_KEY = LKEY + "-nieuw-2026-12";
-const WN_ITEMS = ["wn.i1", "wn.i2", "wn.i3", "wn.i4", "wn.i5", "wn.i6", "wn.i7"];
+// Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
+// Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
+const BUILDS = [
+  { id: "2026-12-17g", items: ["wn.g1", "wn.g2", "wn.g3", "wn.g4", "wn.g5"] },
+  { id: "2026-12-17f", items: ["wn.f1", "wn.f2", "wn.f3", "wn.f4"] },
+  { id: "2026-12-17", items: ["wn.i1", "wn.i2", "wn.i3", "wn.i4", "wn.i5", "wn.i6", "wn.i7"] },
+];
+const WN_KEY = LKEY + "-build-gezien";
 function maybeWhatsNew() {
-  let seen = false; try { seen = localStorage.getItem(WN_KEY) === "1"; } catch (e) {}
-  if (seen || navigator.webdriver && !window.__showWhatsNew || currentView() !== "start" || !$("bookAsk").hidden) return;
-  $("wnList").innerHTML = WN_ITEMS.map(k => `<li>${esc(t(k))}</li>`).join("");
+  if (navigator.webdriver && !window.__showWhatsNew) return;
+  let last = ""; try { last = localStorage.getItem(WN_KEY) || (localStorage.getItem(LKEY + "-nieuw-2026-12") === "1" ? "2026-12-17" : ""); } catch (e) {}
+  const k = BUILDS.findIndex(b => b.id === last);
+  const fresh = (k === -1 ? BUILDS : BUILDS.slice(0, k)).flatMap(b => b.items).slice(0, 10);
+  if (!fresh.length) return;
+  $("wnList").innerHTML = fresh.map(x => `<li>${esc(t(x))}</li>`).join("");
   $("whatsNew").hidden = false;
 }
-$("wnClose").onclick = () => { $("whatsNew").hidden = true; try { localStorage.setItem(WN_KEY, "1"); } catch (e) {} };
+$("wnClose").onclick = () => { $("whatsNew").hidden = true; try { localStorage.setItem(WN_KEY, BUILDS[0].id); } catch (e) {} };
 setTimeout(maybeWhatsNew, 1200);
 
 // ---------- Installeren en offline ----------
@@ -437,7 +446,7 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
-  renderAccount();
+  renderAccount(); loadClubs();
   if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
   if (!cloud.user) {
     // na uitloggen: online spellen niet meer op dit apparaat tonen
@@ -591,6 +600,7 @@ let menuOpen = false;
 function setMenu(open) { menuOpen = !!open; route(); if (menuOpen) window.scrollTo({ top: 0, behavior: "smooth" }); }
 function route() {
   const v = currentView(), g = current(), inGame = !!GAME_VIEWS[v];
+  if (!$("notice").hidden && v !== noticeView) { if (Date.now() - noticeAt < 150) noticeView = v; else notice(""); }
   $("viewStart").hidden = v !== "start";
   $("viewGames").hidden = v !== "spellen";
   $("viewPlayer").hidden = v !== "speler";
@@ -647,7 +657,9 @@ $("langBtn").onclick = () => {
 };
 
 // ---------- Meldingen en account ----------
-function notice(msg) { $("noticeText").textContent = msg || ""; $("notice").hidden = !msg; }
+// een melding hoort bij de pagina waar hij verschijnt; ga je naar een andere pagina, dan verdwijnt hij
+let noticeView = "", noticeAt = 0;
+function notice(msg) { $("noticeText").textContent = msg || ""; $("notice").hidden = !msg; noticeView = currentView(); noticeAt = Date.now(); }
 $("noticeClose").onclick = () => notice("");
 function needLogin(whatKey) {
   notice(t("login.need", { what: t(whatKey) }));
@@ -857,6 +869,7 @@ async function loadClubs(force) {
       .filter(c => /^https:\/\//.test(c.url || ""));
   } catch (e) { userClubs = []; }
   renderBooking();
+  if (!$("saveClubRow").hidden) clubOptions($("saveClub"), $("saveClub").value);
 }
 const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${c.user && cloud.user && c.by === cloud.user.uid ? `<button type="button" class="pdel" data-doc="${esc(c.doc)}" aria-label="${esc(t("cl.remove", { name: c.name }))}">×</button>` : ""}</div>`;
 function renderBooking() {
@@ -1278,7 +1291,7 @@ function renderGames() {
       <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
       <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>${isOwn(x) ? `<button type="button" class="trash gdel" aria-label="${esc(t("trash", { name: x.name }))}">${TRASH}</button>` : ""}</div>
       <div class="gacts"><button type="button" data-act="edit">${esc(t("tools.players"))}</button>${x.cloud ? `<button type="button" data-act="share">${esc(t("ga.share"))}</button>` : ""}</div>
-      <div class="gask" hidden><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
+      <div class="gask" hidden><button type="button" class="mclose gx" aria-label="${esc(t("nt.close"))}">×</button><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
     : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
   $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
   $("gameList").querySelectorAll(".gacts button").forEach(b => b.onclick = () => gameAction(b.closest(".gwrap").dataset.id, b.dataset.act));
@@ -1287,6 +1300,7 @@ function renderGames() {
     const ask = w.querySelector(".gask");
     del.onclick = () => { ask.hidden = !ask.hidden; };
     w.querySelector(".no").onclick = () => { ask.hidden = true; };
+    w.querySelector(".gx").onclick = () => { ask.hidden = true; };
     w.querySelector(".yes").onclick = async () => {
       const x = store.games[w.dataset.id] || (temp && temp.id === w.dataset.id ? temp : null);
       if (x) await deleteGame(x, m => notice(m));
@@ -1640,6 +1654,7 @@ function renderArchive(g) {
       <div class="editform" hidden>
         <div class="egrid">${[0, 1].map(i => `<label>${esc(sname(g, s, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
         <div class="egrid">${sp.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
+        <label class="eclub">${esc(t("sc.label"))}<select class="eclubsel"></select></label>
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
@@ -1648,15 +1663,17 @@ function renderArchive(g) {
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
     el.querySelector(".yes").onclick = () => isOwn(current()) && !sessionLocked(s) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
-    el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
+    el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; clubOptions(form.querySelector(".eclubsel"), s.club || ""); loadClubs(); const f = form.querySelector("input"); if (f) f.focus(); };
     el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
       const val = i => Math.max(0, parseInt(i.value, 10) || 0);
       const ts = {}, ps = {};
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
+      const club = form.querySelector(".eclubsel").value;
       if (isOwn(current()) && !sessionLocked(s)) mutate(x => {
         const tt = x.sessions.find(y => y.id === s.id); if (!tt) return;
+        if (club) tt.club = club; else delete tt.club;
         Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
         Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);
       });
@@ -1942,7 +1959,7 @@ $("shareLast").onclick = () => { const g = current(); if (g && g.sessions[0]) sh
 
 // ---------- Knoppen van de stand ----------
 $("undo").onclick = () => mutate(undoLast);
-function newSession() {
+function newSession(pickedClub) {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
   // eigen planning (zonder spel) vooraf bepalen: de functie hieronder kan twee keer draaien (lokaal en online)
@@ -1959,6 +1976,7 @@ function newSession() {
       const plan = openFirst(Array.isArray(x.planned) ? x.planned : []);
       if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
       else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
+      else if (pickedClub) s.club = pickedClub;
       x.sessions.unshift(s);
     }
     x.players.forEach(p => L.scores[p.id] = 0);
@@ -1972,7 +1990,14 @@ function newSession() {
 // De vraag blijft staan tot je opslaat; scoor je ondertussen nog, dan wordt de getoonde eindstand bijgewerkt.
 let saveArmed = false;
 const hasScore = g => !!g && (g.live.teamScores.some(v => v > 0) || g.players.some(p => g.live.scores[p.id] > 0));
-function saveDisarm() { saveArmed = false; $("reset").textContent = t("stand.save"); $("saveMsg").textContent = ""; }
+function saveDisarm() { saveArmed = false; $("reset").textContent = t("stand.save"); $("saveMsg").textContent = ""; $("saveClubRow").hidden = true; }
+// keuzelijst met clubs (optioneel) voor een sessie zonder geboekte baan; ook gebruikt bij achteraf bewerken
+function clubOptions(sel, cur) {
+  const names = [...new Set([...allClubs().map(c => c.name), ...allGames().flatMap(x => x.sessions.map(y => y.club)).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  if (cur && !names.includes(cur)) names.unshift(cur);
+  sel.innerHTML = `<option value="">${esc(t("sc.none"))}</option>` + names.map(n => `<option${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+}
+const hasPlan = g => !!(openFirst(Array.isArray(g.planned) ? g.planned : []) || openFirst(myPlans));
 function saveRefresh(g) {
   if (!saveArmed) return;
   if (!hasScore(g)) { saveDisarm(); return; }
@@ -1982,8 +2007,13 @@ function saveRefresh(g) {
 $("reset").onclick = () => {
   const g = current(); if (!g) return;
   if (!hasScore(g)) { saveDisarm(); notice(t("saved.nothing")); return; }
-  if (!saveArmed) { saveArmed = true; saveRefresh(g); return; }
-  saveDisarm(); newSession(); window.scrollTo({ top: 0, behavior: "smooth" });
+  if (!saveArmed) {
+    saveArmed = true; saveRefresh(g);
+    if (!hasPlan(g)) { clubOptions($("saveClub"), ""); $("saveClubRow").hidden = false; loadClubs(); }
+    return;
+  }
+  const club = $("saveClubRow").hidden ? "" : $("saveClub").value;
+  saveDisarm(); newSession(club); window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
 // ---------- Gegevens overzetten ----------
