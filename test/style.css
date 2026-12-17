@@ -495,3 +495,5 @@ body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #
 .eclub{display:block;margin:8px 0;font-size:.9rem}
 .gask{position:relative;padding-right:40px}.gask .gx{position:absolute;top:8px;right:8px}
 .saveclub label{display:block;font-weight:600;font-size:.95rem}.saveclub select,.eclub select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);width:100%;min-width:0;box-sizing:border-box}.saveclub small{display:block;margin-top:4px}
+.sdup{font-size:.85rem;color:var(--muted);font-weight:600;white-space:nowrap}
+.gform label.check.full{flex-direction:row;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font-size:1rem;color:var(--fg)}.gform label.check.full input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--court)}

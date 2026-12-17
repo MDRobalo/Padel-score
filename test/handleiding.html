@@ -34,6 +34,7 @@ tr:last-child td{border-bottom:0}
 footer{margin-top:40px;color:var(--muted);font-size:.9rem}
 .topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px max(18px,env(safe-area-inset-left));background:var(--bg);border-bottom:1px solid var(--line)}
 .topbar .backapp{text-decoration:none}
+[hidden]{display:none!important}
 .menubtn{display:inline-flex;align-items:center;gap:8px;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:9px 14px;font:600 1rem var(--body);cursor:pointer}
 .menubtn svg{width:20px;height:20px}
 .appmenu{position:absolute;right:max(18px,env(safe-area-inset-right));top:58px;min-width:230px;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:6px;margin:0;list-style:none}
@@ -45,7 +46,7 @@ footer{margin-top:40px;color:var(--muted);font-size:.9rem}
 <body>
 <header class="topbar">
   <a class="backapp" href="./">← Terug naar de app</a>
-  <button type="button" class="menubtn" id="menuBtn" aria-expanded="false" aria-controls="appMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Menu</button>
+  <button type="button" class="menubtn" id="menuBtn" hidden aria-expanded="false" aria-controls="appMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Menu</button>
   <ul class="appmenu" id="appMenu" hidden>
     <li><a href="./#start">Profiel<small>Je totalen en medespelers</small></a></li>
     <li><a href="./#spellen">Mijn spellen<small>Spellen openen, beheren en delen</small></a></li>
@@ -168,6 +169,9 @@ footer{margin-top:40px;color:var(--muted);font-size:.9rem}
 <script>
 // menu bovenaan: openen en sluiten; links gaan naar dezelfde versie van de app als waar deze handleiding bij hoort
 var b = document.getElementById("menuBtn"), m = document.getElementById("appMenu");
+// het menu is er alleen voor wie in de app is ingelogd (de app houdt dat bij op dit apparaat)
+var ingelogd = false; try { ingelogd = localStorage.getItem("padel-test-v1-ingelogd") === "1"; } catch (e) {}
+b.hidden = !ingelogd;
 b.onclick = function (e) { e.stopPropagation(); m.hidden = !m.hidden; b.setAttribute("aria-expanded", String(!m.hidden)); };
 document.addEventListener("click", function (e) { if (!m.hidden && !m.contains(e.target)) { m.hidden = true; b.setAttribute("aria-expanded", "false"); } });
 m.addEventListener("click", function () { m.hidden = true; b.setAttribute("aria-expanded", "false"); });

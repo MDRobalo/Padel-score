@@ -1,7 +1,7 @@
 // Service worker: de app opent ook zonder (goed) bereik, bijvoorbeeld op de padelbaan.
 // App-bestanden: eerst het netwerk (zodat updates direct binnenkomen), bij geen verbinding de bewaarde versie.
 // Firebase-bibliotheken en lettertypes: eerst de bewaarde versie (die veranderen niet).
-const CACHE = "padel-test-2026-12-17h";
+const CACHE = "padel-test-2026-12-17i";
 const CORE = ["./", "./index.html", "./app.js", "./i18n.js", "./style.css", "./firebase-config.js",
   "./manifest.webmanifest", "./privacy.html", "./handleiding.html", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
@@ -27,7 +27,9 @@ self.addEventListener("fetch", e => {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
-        const res = await withTimeout(fetch(req), req.mode === "navigate" ? 4000 : 8000);
+        // pagina's (html) altijd bij de server nagaan, niet uit de browsercache; bestanden met ?v= mogen uit de cache
+        const page = req.mode === "navigate" || /\.html$|\/$/.test(url.pathname);
+        const res = await withTimeout(page ? fetch(req.url, { cache: "no-cache", credentials: "same-origin" }) : fetch(req), page ? 4000 : 8000);
         if (res && res.ok) cache.put(req, res.clone());
         return res;
       } catch (err) {

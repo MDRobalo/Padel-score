@@ -211,6 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-17i", items: ["wn.i9a", "wn.i9b"] },
   { id: "2026-12-17h", items: ["wn.h1"] },
   { id: "2026-12-17g", items: ["wn.g1", "wn.g2", "wn.g3", "wn.g4", "wn.g5"] },
   { id: "2026-12-17f", items: ["wn.f1", "wn.f2", "wn.f3", "wn.f4"] },
@@ -230,8 +231,24 @@ $("wnClose").onclick = () => { $("whatsNew").hidden = true; try { localStorage.s
 setTimeout(maybeWhatsNew, 1200);
 
 // ---------- Installeren en offline ----------
+// Nieuwe versie online? Bij openen en bij terugkeren naar de app de pagina vers ophalen (zonder cache)
+// en herladen als de bestanden een nieuwer versienummer hebben. Je stand staat al bewaard, dus er gaat niets verloren.
+const MY_V = ((document.querySelector('script[src*="app.js"]') || {}).src || "").split("v=")[1] || "";
+async function checkUpdate() {
+  if (!MY_V || !/^https?:/.test(location.protocol) || !navigator.onLine) return;
+  try {
+    const html = await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text();
+    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (!v || v <= MY_V) return;
+    if (sessionStorage.getItem("padel-herladen") === v) return; // nooit blijven herladen
+    if (!$("newGame").hidden || document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; // niet midden in een formulier
+    sessionStorage.setItem("padel-herladen", v); location.reload();
+  } catch (e) {}
+}
+window.addEventListener("load", () => setTimeout(checkUpdate, 1500));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {}));
 }
 let installEvt = null;
 const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -447,6 +464,7 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
+  try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
   renderAccount(); loadClubs();
   if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
   if (!cloud.user) {
@@ -871,6 +889,7 @@ async function loadClubs(force) {
   } catch (e) { userClubs = []; }
   renderBooking();
   if (!$("saveClubRow").hidden) clubOptions($("saveClub"), $("saveClub").value);
+  if (!$("newGame").hidden) ngClubOptions();
 }
 const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${c.user && cloud.user && c.by === cloud.user.uid ? `<button type="button" class="pdel" data-doc="${esc(c.doc)}" aria-label="${esc(t("cl.remove", { name: c.name }))}">×</button>` : ""}</div>`;
 function renderBooking() {
@@ -917,6 +936,19 @@ async function searchPlaces(q) {
   }).filter(p => p.name) };
 }
 let acFound = [];
+// staat deze club al in de lijst? Vergelijkt de naam (zonder woorden als "padel" en "club" en zonder de plaats) en de website
+const CLUB_WORDS = new Set(["padel", "padelclub", "padelcentrum", "club", "de", "het", "van", "the", "tv", "tennisvereniging", "tennis", "sport", "sports", "racket", "en", "and", "nl", "bv"]);
+const clubKey = c => { const city = norm(c.city || "").trim(); return norm(c.name || "").split(/[^a-z0-9]+/).filter(w => w && !CLUB_WORDS.has(w) && w !== city); };
+const clubUrlKey = u => { try { const x = new URL(u); return /google\./.test(x.hostname) ? "" : x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/+$/, ""); } catch (e) { return ""; } };
+function findDupClub(c) {
+  const a = clubKey(c), full = norm(c.name || "").replace(/[^a-z0-9]/g, ""), u = clubUrlKey(c.url || "");
+  return allClubs().find(x => {
+    if (u && clubUrlKey(x.url) === u) return true;
+    if (full && norm(x.name).replace(/[^a-z0-9]/g, "") === full) return true;
+    const b = clubKey(x); if (!a.length || !b.length) return false;
+    return a.every(w => b.includes(w)) || b.every(w => a.includes(w));
+  }) || null;
+}
 $("acSearchForm").onsubmit = async e => {
   e.preventDefault();
   const q = $("acQuery").value.trim(); if (q.length < 2) return;
@@ -924,7 +956,7 @@ $("acSearchForm").onsubmit = async e => {
   try {
     const res = await searchPlaces(q); acFound = res.list;
     $("acSource").textContent = t("cl.src", { src: res.src });
-    $("acResults").innerHTML = acFound.length ? acFound.map((p, k) => `<div class="sres"><span><b>${esc(p.name)}</b><small>${esc(p.address)}</small></span><button type="button" class="primary" data-k="${k}">${esc(t("cl.pick"))}</button></div>`).join("")
+    $("acResults").innerHTML = acFound.length ? acFound.map((p, k) => { const d = findDupClub(p); return `<div class="sres"><span><b>${esc(p.name)}</b><small>${esc(p.address)}</small></span>${d ? `<span class="sdup">${esc(t("cl.exists"))}</span>` : `<button type="button" class="primary" data-k="${k}">${esc(t("cl.pick"))}</button>`}</div>`; }).join("")
       : `<p class="hint">${esc(t("cl.noneFound"))}</p>`;
     $("acResults").querySelectorAll("button[data-k]").forEach(b => b.onclick = () => {
       const p = acFound[+b.dataset.k];
@@ -944,6 +976,8 @@ $("addClubForm").onsubmit = async e => {
   if (link && !/^https:\/\/[^\s]+\.[^\s]+$/.test(link)) { $("acMsg").textContent = t("cl.invalid"); return; }
   if (!link) link = "https://www.google.com/search?q=" + encodeURIComponent(name + " " + city + " padel baan reserveren");
   if (!cloud.user) return;
+  const dup = findDupClub({ name, city, url: link });
+  if (dup) { $("acMsg").textContent = t("cl.dup", { name: dup.name }); return; }
   try {
     await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
     $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
@@ -1377,11 +1411,18 @@ function ngRefresh(reset) {
   me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = opts.some(o => String(o.value) === was) ? was : "0";
 }
+// optioneel: bij welke padelclub dit spel hoort (wordt voorgesteld bij Sessie opslaan)
+function ngClubOptions() {
+  const sel = $("ngClub"), cur = sel.value;
+  sel.innerHTML = `<option value="">${esc(t("ng.clubNone"))}</option>` + allClubs().slice().sort((a, b) => a.name.localeCompare(b.name))
+    .map(c => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.name)}${c.city ? " · " + esc(c.city) : ""}</option>`).join("");
+}
 function showNewGame() {
   go("spellen");
   const fresh = !ngInputs().length;
   if (fresh) for (let i = 0; i < 4; i++) ngAddInput(false);
   $("newGame").hidden = false; $("newGameBtn").hidden = true; $("ngMsg").textContent = ""; ngRefresh(fresh);
+  ngClubOptions(); loadClubs();
   setTimeout(() => $("newGame").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
 }
 $("ngAddPlayer").onclick = () => ngAddInput(true);
@@ -1403,7 +1444,9 @@ $("newGame").addEventListener("submit", async e => {
   const pos = i => keep.findIndex(x => x.i === i);
   const meRaw = cloud.user ? +$("ngMe").value : null;
   const bookAfter = $("ngBook").checked && !!cloud.user;
+  const club = findClub($("ngClub").value);
   const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
+  if (club) { g.club = club.id; g.clubName = club.name; }
   if (cloud.user) {
     try { await putOnline(g); }
     catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
@@ -1411,7 +1454,7 @@ $("newGame").addEventListener("submit", async e => {
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
   $("ngPlanHint").hidden = true;
   openGame(g.id);
-  if (bookAfter && !pendingPlan) { go("clubs"); notice(t("ng.bookNext", { name: g.name })); return; }
+  if (bookAfter && !pendingPlan) { $("clubSearch").value = club ? club.name : ""; go("clubs"); renderBooking(); notice(t("ng.bookNext", { name: g.name })); return; }
   if (pendingPlan) { const p = pendingPlan; pendingPlan = null; mutate(x => { x.planned = [...(Array.isArray(x.planned) ? x.planned : []), p]; }); go("stand"); notice(t("bk.done", { name: p.clubName, when: whenText(p.date, p.dur) })); }
 });
 
@@ -2009,7 +2052,7 @@ $("reset").onclick = () => {
   if (!hasScore(g)) { saveDisarm(); notice(t("saved.nothing")); return; }
   if (!saveArmed) {
     saveArmed = true; saveRefresh(g);
-    if (!hasPlan(g)) { clubOptions($("saveClub"), ""); $("saveClubRow").hidden = false; loadClubs(); }
+    if (!hasPlan(g)) { const gc = g.clubName || (findClub(g.club) || {}).name || ""; clubOptions($("saveClub"), gc); $("saveClubRow").hidden = false; loadClubs(); }
     return;
   }
   const club = $("saveClubRow").hidden ? "" : $("saveClub").value;
