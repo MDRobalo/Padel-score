@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612170930">
+<link rel="stylesheet" href="style.css?v=202612170949">
 </head>
 <body>
 <div class="wrap">
@@ -58,7 +58,6 @@
       <p class="eyebrow" data-i18n="menu.thisGame">Dit spel</p>
       <h3 id="thisGameTitle"></h3>
       <div class="bar" id="gameTools">
-        <label class="field clubfield"><span data-i18n="book.club">Vaste club voor dit spel</span><select id="clubSel"></select></label>
         <button id="saveBtn" type="button" class="primary" data-i18n="tools.save">Inloggen en opslaan</button>
         <button id="deleteGame" type="button" class="danger-outline" data-i18n="tools.delete">Spel verwijderen</button>
       </div>
@@ -206,6 +205,7 @@
         <div id="ngDuos"></div>
       </fieldset>
       <p class="hint" id="ngTeams"></p>
+      <label class="check full" id="ngBookRow" hidden><input type="checkbox" id="ngBook"><span data-i18n="ng.book">Na het starten een baan boeken</span></label>
       <label class="full" id="ngMeRow" hidden><span data-i18n="ng.me">Jij bent</span><select id="ngMe"></select></label>
       <p class="hint" id="ngSaveInfo"></p>
       <div class="ebar"><button type="button" id="ngCancel" data-i18n="cancel">Annuleren</button><button type="submit" class="esave" id="ngSubmit" data-i18n="ng.start">Spel starten</button></div>
@@ -237,10 +237,6 @@
     <button type="button" class="playbtn" id="playBtn" data-i18n="pm.open">Spelmodus: grote knoppen</button>
     <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
     <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
-    <div class="booktip" id="bookTip" hidden>
-      <span><b data-i18n="bt.title">Baan boeken voor dit spel?</b><small data-i18n="bt.sub">Kies een club, boek je baan en plan de sessie meteen in.</small></span>
-      <span class="booktip-btns"><button type="button" class="primary" id="bookTipGo" data-i18n="ga.book">Baan boeken</button><button type="button" id="bookTipNo" data-i18n="bt.no">Niet nu</button></span>
-    </div>
     <div class="planned" id="standPlanned" hidden><h4 data-i18n="bk.planned">Gepland</h4><ul></ul></div>
     <div class="rot" id="rotBox" hidden><span id="rotText"></span><button type="button" id="rotUse" data-i18n="rot.use">Gebruik voorstel</button></div>
     <div class="teams" id="teams"></div>
@@ -287,7 +283,7 @@
   <section class="view" id="viewMatches" hidden aria-labelledby="matchesTitle">
     <h2 class="vtitle" id="matchesTitle" data-i18n="matches.title">Sessies</h2>
     <p class="vsum" id="matchesSum"></p>
-    <div class="planned" id="matchPlanned" hidden><h4 data-i18n="bk.planned">Gepland</h4><ul></ul></div>
+    <div class="openlist" id="matchPlanned" hidden><ul></ul></div>
     <div class="archive" id="archive"></div>
   </section>
 
@@ -315,8 +311,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612170930"></script>
-<script src="i18n.js?v=202612170930"></script>
-<script src="app.js?v=202612170930"></script>
+<script src="firebase-config.js?v=202612170949"></script>
+<script src="i18n.js?v=202612170949"></script>
+<script src="app.js?v=202612170949"></script>
 </body>
 </html>

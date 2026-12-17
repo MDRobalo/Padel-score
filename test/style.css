@@ -458,3 +458,15 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 .booktip{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--court);border-radius:14px;background:color-mix(in srgb,var(--court) 8%,var(--surface))}
 .booktip small{display:block;color:var(--muted);font-size:.86rem;margin-top:2px}
 .booktip-btns{display:flex;gap:8px}.booktip-btns button{flex:1;padding:10px;border-radius:12px;font-weight:700}
+
+/* Menu open: alleen de menu-items, de pagina zelf verdwijnt */
+body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #gameHead,body.menu-open #unsavedBox,body.menu-open #notice,body.menu-open #transfer{display:none!important}
+/* Openstaande (ingeplande) sessies boven de sessielijst */
+.openlist ul{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:10px}
+.opencard{display:flex;flex-direction:column;gap:4px;padding:14px;border:2px dashed var(--court);border-radius:16px;background:color-mix(in srgb,var(--court) 6%,var(--surface))}
+.opencard .ohead{display:flex;justify-content:space-between;align-items:center}
+.opencard .obadge{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:999px;background:var(--court);color:#fff}
+.opencard b{font-family:var(--display);font-size:1.3rem;text-transform:uppercase}
+.opencard .owhen{color:var(--fg)}
+.opencard small{color:var(--muted)}
+.opencard .pdel{width:34px;height:34px;padding:0;border-radius:50%;font-size:1.2rem}

@@ -625,6 +625,7 @@ function route() {
   $("openMenu").hidden = !cloud.user;
   $("menuPanel").hidden = !menuOpen;
   $("openMenu").setAttribute("aria-expanded", String(menuOpen));
+  document.body.classList.toggle("menu-open", menuOpen);
   if (!GAME_VIEWS[v] && !$("playMode").hidden) closePlayMode();
   syncWake();
 }
@@ -840,8 +841,7 @@ function renderBooking() {
   $("clubGoogle").hidden = q.length < 2;
   if (q.length >= 2) { $("clubGoogle").href = "https://www.google.com/search?q=" + encodeURIComponent("padel " + $("clubSearch").value.trim() + " baan reserveren"); $("clubGoogle").textContent = t("cl.google", { q: $("clubSearch").value.trim() }); }
   const g = current(), c = g && findClub(g.club);
-  $("clubSel").innerHTML = `<option value="">${esc(t("book.none"))}</option>` + allClubs().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
-  $("clubSel").value = g && g.club ? g.club : "";
+
 }
 $("clubSearch").oninput = () => renderBooking();
 $("addClubForm").onsubmit = async e => {
@@ -903,14 +903,14 @@ $("bkYes").onclick = () => {
     return;
   }
   if (!id) { // geen spel: in je eigen planning
-    myPlans = [...myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+    myPlans = [...myPlans, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
     saveMyPlans(); go("start"); render();
     notice(t("bk.done", { name: club.name, when: whenText(entry.date, entry.dur) }));
     return;
   }
   if (store.currentId !== id) openGame(id);
   mutate(x => {
-    const keep = (Array.isArray(x.planned) ? x.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
+    const keep = Array.isArray(x.planned) ? x.planned : [];
     x.planned = [...keep, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
   });
   go("stand");
@@ -939,30 +939,39 @@ async function loadMyPlans() {
   renderMyPlans();
 }
 function saveMyPlans() {
-  myPlans = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3).slice(0, 50);
+  myPlans = myPlans.slice(0, 50);
   try { localStorage.setItem("padel-plans", JSON.stringify(myPlans)); } catch (e) {}
   if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
   renderMyPlans();
 }
 function renderMyPlans() {
-  const list = myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), box = $("myPlanned");
+  const list = myPlans, box = $("myPlanned");
   box.hidden = !cloud.user || !list.length;
   box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
   box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
 }
 
 // geplande sessies tonen (stand en sessies) en weghalen
-function renderPlanned(g) {
-  const list = (Array.isArray(g.planned) ? g.planned : []).filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3);
-  const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
-  const html = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}${p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : ""}</small></span>${canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : ""}</li>`).join("");
-  ["standPlanned", "matchPlanned"].forEach(k => {
-    const box = $(k); box.hidden = !list.length;
-    box.querySelector("ul").innerHTML = html;
-    box.querySelectorAll(".pdel").forEach(b => b.onclick = () => mutate(x => { x.planned = (x.planned || []).filter(p => p.id !== b.dataset.id); }));
-  });
+// de eerste ingeplande sessie die al begonnen is of binnen 12 uur begint; die wordt gesloten met de volgende opgeslagen stand
+function openFirst(list) {
+  return [...list].sort((p, q) => String(p.date).localeCompare(String(q.date))).find(p => new Date(p.date).getTime() < Date.now() + 12 * 3600e3) || null;
 }
-$("clubSel").onchange = () => { const v = $("clubSel").value; mutate(x => { x.club = v || null; }); };
+function renderPlanned(g) {
+  const list = (Array.isArray(g.planned) ? g.planned : []).slice().sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
+  const del = p => canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : "";
+  const by = p => p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : "";
+  const box = $("standPlanned"); box.hidden = !list.length;
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}${by(p)}</small></span>${del(p)}</li>`).join("");
+  const mb = $("matchPlanned"); mb.hidden = !list.length;
+  mb.querySelector("ul").innerHTML = list.map(p => {
+    const started = new Date(p.date).getTime() < Date.now();
+    return `<li class="opencard"><div class="ohead"><span class="obadge">${esc(t("os.open"))}</span>${del(p)}</div>
+      <b>${esc(p.clubName || p.club)}</b><span class="owhen">${esc(whenText(p.date, p.dur))}${by(p)}</span>
+      <small>${esc(t(started ? "os.waiting" : "os.planned"))}</small></li>`;
+  }).join("");
+  [box, mb].forEach(b => b.querySelectorAll(".pdel").forEach(x => x.onclick = () => mutate(y => { y.planned = (y.planned || []).filter(p => p.id !== x.dataset.id); })));
+}
 
 // ---------- Spelers zoeken en volgen ----------
 // Wie "vindbaar" aanzet, komt met een zelfgekozen zoeknaam in directory/<uid>; dan mag iedere ingelogde
@@ -1186,7 +1195,7 @@ function renderGames() {
   $("gameList").innerHTML = list.length ? list.map(x => `<div class="gwrap" data-id="${esc(x.id)}"><div class="grow"><button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
       <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
       <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>${isOwn(x) ? `<button type="button" class="trash gdel" aria-label="${esc(t("trash", { name: x.name }))}">${TRASH}</button>` : ""}</div>
-      <div class="gacts"><button type="button" data-act="edit">${esc(t("tools.players"))}</button>${x.cloud ? `<button type="button" data-act="share">${esc(t("ga.share"))}</button>` : ""}${cloud.user ? `<button type="button" data-act="book">${esc(t("ga.book"))}</button>` : ""}</div>
+      <div class="gacts"><button type="button" data-act="edit">${esc(t("tools.players"))}</button>${x.cloud ? `<button type="button" data-act="share">${esc(t("ga.share"))}</button>` : ""}</div>
       <div class="gask" hidden><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
     : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
   $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
@@ -1202,6 +1211,7 @@ function renderGames() {
     };
   });
   $("ngMeRow").hidden = !cloud.user;
+  $("ngBookRow").hidden = !cloud.user;
   $("ngSaveInfo").textContent = cloud.user ? t("ng.savedOnline") : t("ng.loginWarn");
   $("ngSaveInfo").classList.toggle("warn", !cloud.user);
   $("ngSubmit").textContent = t(cloud.user ? "ng.start" : "ng.startUnsaved");
@@ -1296,6 +1306,7 @@ $("newGame").addEventListener("submit", async e => {
   if (new Set(keep.map(x => x.n.toLowerCase())).size < keep.length) { $("ngMsg").textContent = t("err.unique"); return; }
   const pos = i => keep.findIndex(x => x.i === i);
   const meRaw = cloud.user ? +$("ngMe").value : null;
+  const bookAfter = $("ngBook").checked && !!cloud.user;
   const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
   if (cloud.user) {
     try { await putOnline(g); }
@@ -1304,6 +1315,7 @@ $("newGame").addEventListener("submit", async e => {
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
   $("ngPlanHint").hidden = true;
   openGame(g.id);
+  if (bookAfter && !pendingPlan) { go("clubs"); notice(t("ng.bookNext", { name: g.name })); return; }
   if (pendingPlan) { const p = pendingPlan; pendingPlan = null; mutate(x => { x.planned = [...(Array.isArray(x.planned) ? x.planned : []), p]; }); go("stand"); notice(t("bk.done", { name: p.clubName, when: whenText(p.date, p.dur) })); }
 });
 
@@ -1398,8 +1410,7 @@ function render() {
   $("undo").disabled = L.history.length === 0;
   renderScoring(g, canPick);
   renderPlanned(g);
-  const hideTip = (() => { try { return localStorage.getItem("padel-booktip-" + g.id) === "1"; } catch (e) { return false; } })();
-  $("bookTip").hidden = !cloud.user || hideTip || g.sessions.length > 0 || (Array.isArray(g.planned) && g.planned.length > 0);
+
   const lastS = g.sessions[0];
   $("shareLast").hidden = !(lastS && isFresh(g) && Date.now() - new Date(lastS.date).getTime() < 3 * 3600e3);
   renderPlayMode(g);
@@ -1598,7 +1609,6 @@ function gameAction(id, act) {
   if (!selectGame(id)) return;
   if (act === "edit") { openGameEdit("edit"); openRename(); }
   else if (act === "share") { openGameEdit("share"); shareGame(); }
-  else if (act === "book") { closeGameEdit(); go("clubs"); }
 }
 
 // ---------- Menu: dit spel ----------
@@ -1744,8 +1754,6 @@ async function deleteGame(g, fail) {
   return true;
 }
 
-$("bookTipGo").onclick = () => go("clubs");
-$("bookTipNo").onclick = () => { const g = current(); try { if (g) localStorage.setItem("padel-booktip-" + g.id, "1"); } catch (e) {} $("bookTip").hidden = true; };
 
 // ---------- Telling kiezen, sets, wisselvoorstel ----------
 function renderScoring(g, canPick) {
@@ -1856,7 +1864,7 @@ function newSession() {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
   // eigen planning (zonder spel) vooraf bepalen: de functie hieronder kan twee keer draaien (lokaal en online)
-  const mine = had ? myPlans.find(p => Math.abs(new Date(p.date).getTime() - Date.now()) < 12 * 3600e3) : null;
+  const mine = had ? openFirst(myPlans) : null;
   let usedPlan = null;
   mutate(x => {
     const L = x.live;
@@ -1866,7 +1874,7 @@ function newSession() {
       if (padelMode(x)) { const all = [...L.sets]; if (L.set.a || L.set.b) all.push({ ...L.set }); if (all.length) s.sets = all; }
       if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
       // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
-      const now = Date.now(), plan = (Array.isArray(x.planned) ? x.planned : []).find(p => Math.abs(new Date(p.date).getTime() - now) < 12 * 3600e3);
+      const plan = openFirst(Array.isArray(x.planned) ? x.planned : []);
       if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
       else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
       x.sessions.unshift(s);
