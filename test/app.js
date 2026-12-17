@@ -211,6 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-17m", items: ["wn.m1", "wn.m2", "wn.m3", "wn.m4"] },
   { id: "2026-12-17j", items: ["wn.j1"] },
   { id: "2026-12-17i", items: ["wn.i9a", "wn.i9b"] },
   { id: "2026-12-17h", items: ["wn.h1"] },
@@ -760,6 +761,18 @@ $("delAcct").onclick = async () => {
   if (!ok) { delArmed = false; $("delAcct").disabled = false; $("delAcct").textContent = t("acct.delete"); }
 };
 
+// elk zoekveld krijgt een × om de tekst te wissen
+["clubSearch", "acQuery", "playerSearch", "emailInput"].forEach(id => {
+  const inp = $(id); if (!inp) return;
+  const wrap = document.createElement("span"); wrap.className = "clrwrap" + (inp.classList.contains("psearch") ? " full" : "");
+  inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+  const x = document.createElement("button"); x.type = "button"; x.className = "clr"; x.textContent = "×"; x.hidden = true;
+  x.setAttribute("aria-label", t("clr.label")); wrap.appendChild(x);
+  const sync = () => { x.hidden = !inp.value; };
+  inp.addEventListener("input", sync); inp.addEventListener("change", sync);
+  x.onclick = () => { inp.value = ""; sync(); inp.dispatchEvent(new Event("input", { bubbles: true })); if (id === "emailInput") $("contactResults").innerHTML = ""; if (id === "acQuery") { $("acResults").innerHTML = ""; $("acSource").textContent = ""; } inp.focus(); };
+});
+
 // elke melding krijgt een × om hem weg te klikken
 const MSG_SEL = "#toolMsg,#acMsg,#plMsg,#editMsg,#ngMsg,#saveMsg,#transferMsg,#acctMsg,.loginmsg";
 function syncCloser(el) {
@@ -936,8 +949,17 @@ const CLUBS = [
 const BOOK_TAB = "padel-boeken"; // altijd hetzelfde aparte tabblad voor het boeken
 // clubs die spelers zelf toevoegen staan in de collectie "clubs" (id "c:<docId>")
 let userClubs = [], clubsLoaded = 0;
-const allClubs = () => [...CLUBS, ...userClubs];
-const findClub = id => allClubs().find(c => c.id === id);
+// clubs die je uit je eigen lijst hebt gehaald (standaardclubs en clubs van anderen); bewaard op dit apparaat en in plans/<uid>
+let hiddenClubs = [];
+try { hiddenClubs = JSON.parse(localStorage.getItem(LKEY + "-clubs-weg") || "[]"); } catch (e) { hiddenClubs = []; }
+function saveHiddenLocal() { try { localStorage.setItem(LKEY + "-clubs-weg", JSON.stringify(hiddenClubs)); } catch (e) {} }
+function setHidden(list) {
+  hiddenClubs = [...new Set(list)].slice(0, 300); saveHiddenLocal();
+  if (cloud.user) planRef(cloud.user.uid).set({ hiddenClubs }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+}
+const everyClub = () => [...CLUBS, ...userClubs];
+const allClubs = () => everyClub().filter(c => !hiddenClubs.includes(c.id));
+const findClub = id => everyClub().find(c => c.id === id);
 const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 async function loadClubs(force) {
   if (!cloud.user || (!force && Date.now() - clubsLoaded < 60e3)) return;
@@ -951,22 +973,37 @@ async function loadClubs(force) {
   if (!$("saveClubRow").hidden) clubOptions($("saveClub"), $("saveClub").value);
   if (!$("newGame").hidden) ngClubOptions();
 }
-const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${c.user && cloud.user && c.by === cloud.user.uid ? `<button type="button" class="pdel" data-doc="${esc(c.doc)}" aria-label="${esc(t("cl.remove", { name: c.name }))}">×</button>` : ""}</div>`;
+const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${cloud.user ? `<button type="button" class="cdel" data-id="${esc(c.id)}" aria-label="${esc(t("cl.remove", { name: c.name }))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ""}</div>
+  <div class="cask" hidden data-for="${esc(c.id)}"><span>${esc(t(c.user && cloud.user && c.by === cloud.user.uid ? "cl.askOwn" : "cl.askHide", { name: c.name }))}</span><span class="gbtns"><button type="button" class="no">${esc(t("cancel"))}</button><button type="button" class="danger yes">${esc(t("cl.del"))}</button></span></div>`;
 function renderBooking() {
   const q = norm($("clubSearch").value).trim();
+  const cx = $("clubSearch").parentNode.querySelector(".clr"); if (cx) cx.hidden = !$("clubSearch").value;
   const list = allClubs().filter(c => !q || norm(c.name + " " + c.city + " " + c.via).includes(q)).sort((a, b) => a.name.localeCompare(b.name));
   $("clubList").innerHTML = list.length ? list.map(clubLink).join("") : `<p class="hint">${esc(t("cl.none"))}</p>`;
   $("clubList").querySelectorAll("a[data-club]").forEach(a => a.onclick = () => startBooking(a.dataset.club));
-  $("clubList").querySelectorAll("button[data-doc]").forEach(b => b.onclick = async () => {
-    try { await cloud.db.collection("clubs").doc(b.dataset.doc).delete(); } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
-    loadClubs(true);
+  $("clubList").querySelectorAll("button.cdel").forEach(b => b.onclick = () => {
+    const ask = $("clubList").querySelector(`.cask[data-for="${CSS.escape(b.dataset.id)}"]`);
+    $("clubList").querySelectorAll(".cask").forEach(x => { if (x !== ask) x.hidden = true; });
+    ask.hidden = !ask.hidden;
+    ask.querySelector(".no").onclick = () => { ask.hidden = true; };
+    ask.querySelector(".yes").onclick = async () => {
+      const c = findClub(b.dataset.id); if (!c) return;
+      if (c.user && cloud.user && c.by === cloud.user.uid) { // eigen toegevoegde club: echt verwijderen
+        try { await cloud.db.collection("clubs").doc(c.doc).delete(); } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); return; }
+        await loadClubs(true);
+      } else setHidden([...hiddenClubs, c.id]); // standaardclub of club van een ander: alleen uit jouw lijst
+      renderBooking(); notice(t("cl.removed", { name: c.name }));
+    };
   });
+  const nh = hiddenClubs.filter(id => everyClub().some(c => c.id === id)).length;
+  $("clubRestore").hidden = !nh; $("clubRestore").textContent = t("cl.restoreAll", { n: nh });
   $("clubGoogle").hidden = q.length < 2;
   if (q.length >= 2) { $("clubGoogle").href = "https://www.google.com/search?q=" + encodeURIComponent("padel " + $("clubSearch").value.trim() + " baan reserveren"); $("clubGoogle").textContent = t("cl.google", { q: $("clubSearch").value.trim() }); }
   const g = current(), c = g && findClub(g.club);
 
 }
 $("clubSearch").oninput = () => renderBooking();
+$("clubRestore").onclick = () => { setHidden([]); renderBooking(); notice(t("cl.restoredAll")); };
 // Club zoeken bij "Club toevoegen": met Google (Places API, als googlePlacesKey in firebase-config.js staat),
 // anders met OpenStreetMap. Kiezen vult naam, plaats en website in; de speler hoeft geen link te plakken.
 const placesKey = () => (window.PADEL_FIREBASE || {}).googlePlacesKey || "";
@@ -1000,9 +1037,9 @@ let acFound = [];
 const CLUB_WORDS = new Set(["padel", "padelclub", "padelcentrum", "club", "de", "het", "van", "the", "tv", "tennisvereniging", "tennis", "sport", "sports", "racket", "en", "and", "nl", "bv"]);
 const clubKey = c => { const city = norm(c.city || "").trim(); return norm(c.name || "").split(/[^a-z0-9]+/).filter(w => w && !CLUB_WORDS.has(w) && w !== city); };
 const clubUrlKey = u => { try { const x = new URL(u); return /google\./.test(x.hostname) ? "" : x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/+$/, ""); } catch (e) { return ""; } };
-function findDupClub(c) {
+function findDupClub(c, incHidden) {
   const a = clubKey(c), full = norm(c.name || "").replace(/[^a-z0-9]/g, ""), u = clubUrlKey(c.url || "");
-  return allClubs().find(x => {
+  return (incHidden ? everyClub() : allClubs()).find(x => {
     if (u && clubUrlKey(x.url) === u) return true;
     if (full && norm(x.name).replace(/[^a-z0-9]/g, "") === full) return true;
     const b = clubKey(x); if (!a.length || !b.length) return false;
@@ -1036,7 +1073,12 @@ $("addClubForm").onsubmit = async e => {
   if (link && !/^https:\/\/[^\s]+\.[^\s]+$/.test(link)) { $("acMsg").textContent = t("cl.invalid"); return; }
   if (!link) link = "https://www.google.com/search?q=" + encodeURIComponent(name + " " + city + " padel baan reserveren");
   if (!cloud.user) return;
-  const dup = findDupClub({ name, city, url: link });
+  const dup = findDupClub({ name, city, url: link }, true);
+  if (dup && hiddenClubs.includes(dup.id)) { // stond in de lijst maar was weggehaald: terugzetten in plaats van dubbel toevoegen
+    setHidden(hiddenClubs.filter(x => x !== dup.id));
+    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
+    $("clubSearch").value = dup.name; renderBooking(); notice(t("cl.restored", { name: dup.name })); return;
+  }
   if (dup) { $("acMsg").textContent = t("cl.dup", { name: dup.name }); return; }
   try {
     await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
@@ -1073,6 +1115,7 @@ function askBooking() {
 }
 const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
 $("bkNo").onclick = closeBookAsk;
+$("bkClose").onclick = closeBookAsk;
 $("bkGame").onchange = () => { $("bkNewHint").hidden = $("bkGame").value !== "__new"; };
 let pendingPlan = null; // boeking die wacht op een nieuw spel
 $("bkYes").onclick = () => {
@@ -1121,6 +1164,7 @@ async function loadMyPlans() {
   if (!cloud.user) return;
   try {
     const d = await planRef(cloud.user.uid).get(), online = d.exists ? (d.data().list || []) : [];
+    if (d.exists && Array.isArray(d.data().hiddenClubs)) { hiddenClubs = d.data().hiddenClubs; saveHiddenLocal(); renderBooking(); }
     const ids = new Set(online.map(p => p.id)), local = myPlans.filter(p => !ids.has(p.id)); // lokaal ingeplande boekingen meenemen
     myPlans = [...online, ...local].sort((p, q) => String(p.date).localeCompare(String(q.date)));
     if (local.length) saveMyPlans();
@@ -1130,7 +1174,7 @@ async function loadMyPlans() {
 function saveMyPlans() {
   myPlans = myPlans.slice(0, 50);
   try { localStorage.setItem("padel-plans", JSON.stringify(myPlans)); } catch (e) {}
-  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
   renderMyPlans();
 }
 function renderMyPlans() {
@@ -1163,8 +1207,8 @@ function renderPlanned(g) {
 }
 
 // ---------- Spelers zoeken en volgen ----------
-// Wie "vindbaar" aanzet, komt met een zelfgekozen zoeknaam in directory/<uid>; dan mag iedere ingelogde
-// speler hem vinden, volgen en zijn profiel zien. Standaard staat dit uit.
+// Iedere geregistreerde speler is standaard vindbaar: met zijn naam in directory/<uid> en (als hash) zijn e-mailadres
+// in emails/<hash>. Wie dat niet wil, zet het uit bij Instellingen › Privacy; die keuze staat in plans/<uid> (noSearch).
 const dirRef = uid => cloud.db.collection("directory").doc(uid);
 const folRef = uid => cloud.db.collection("follows").doc(uid);
 const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -1177,13 +1221,14 @@ cloud.follows = [];
 async function loadSocial() {
   const u = cloud.user; if (!u) return;
   try { const d = await dirRef(u.uid).get(); cloud.findable = d.exists; cloud.searchName = d.exists ? d.data().name : ""; } catch (e) { cloud.findable = false; }
+  try { const p = await planRef(u.uid).get(); cloud.optOut = p.exists && p.data().noSearch === true; } catch (e) { cloud.optOut = false; }
+  if (!cloud.findable && !cloud.optOut && (u.displayName || u.email)) { cloud.findable = true; await saveFindable(); }
   try { const d = await folRef(u.uid).get(); cloud.follows = d.exists ? (d.data().list || []) : []; } catch (e) { cloud.follows = []; }
   renderSocial();
 }
 function renderSocial() {
   if (!cloud.user) return;
   $("findable").checked = !!cloud.findable;
-  $("contactsBtn").hidden = !canPickContacts();
   $("searchNameRow").hidden = !cloud.findable;
   if (document.activeElement !== $("searchName")) $("searchName").value = cloud.searchName || cloud.user.displayName || "";
   $("followList").innerHTML = cloud.follows.length ? cloud.follows.map(f => `<a class="mate" href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>`).join("")
@@ -1191,7 +1236,7 @@ function renderSocial() {
 }
 async function saveFindable() {
   const u = cloud.user; if (!u) return;
-  const name = ($("searchName").value || u.displayName || "").trim().slice(0, 40);
+  const name = ($("searchName").value || cloud.searchName || u.displayName || (u.email || "").split("@")[0] || "").trim().slice(0, 40);
   try {
     if (cloud.findable && name) { await dirRef(u.uid).set({ name, tokens: nameTokens(name), updated: Date.now() }); cloud.searchName = name; }
     else await dirRef(u.uid).delete();
@@ -1199,7 +1244,10 @@ async function saveFindable() {
   } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
   cloud.pubKey = null; publishProfile(); renderSocial();
 }
-$("findable").onchange = () => { cloud.findable = $("findable").checked; saveFindable(); };
+$("findable").onchange = () => {
+  cloud.findable = $("findable").checked; cloud.optOut = !cloud.findable; saveFindable();
+  if (cloud.user) planRef(cloud.user.uid).set({ noSearch: cloud.optOut }, { merge: true }).catch(() => {});
+};
 $("searchName").onchange = () => { if (cloud.findable) saveFindable(); };
 async function toggleFollow(uid, name) {
   const me = cloud.user; if (!me || uid === me.uid) return;
@@ -1240,13 +1288,6 @@ async function findByEmails(emails, label) {
   }).join("") : `<p class="hint">${esc(t(label || "ct.none", { n: list.length }))}</p>`;
   box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = async () => { await toggleFollow(b.dataset.uid, b.dataset.name); b.textContent = t(cloud.follows.some(f => f.uid === b.dataset.uid) ? "fol.following" : "fol.follow"); b.className = cloud.follows.some(f => f.uid === b.dataset.uid) ? "" : "primary"; });
 }
-const canPickContacts = () => "contacts" in navigator && "ContactsManager" in window;
-$("contactsBtn").onclick = async () => {
-  try {
-    const picked = await navigator.contacts.select(["email"], { multiple: true });
-    await findByEmails(picked.flatMap(c => c.email || []));
-  } catch (e) { if (e && e.name !== "AbortError") notice(t("ct.fail")); }
-};
 $("emailFind").onsubmit = e => { e.preventDefault(); const v = $("emailInput").value.trim(); if (v) findByEmails([v], "ct.noneOne"); };
 
 let searchTimer = null, lastQ = "";
