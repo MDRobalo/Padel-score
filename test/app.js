@@ -653,6 +653,45 @@ function needLogin(whatKey) {
   notice(t("login.need", { what: t(whatKey) }));
   go("start"); window.scrollTo({ top: 0, behavior: "smooth" });
 }
+// account verwijderen staat bij Instellingen; eerste tik vraagt bevestiging
+let delArmed = false;
+function resetDel() { delArmed = false; $("delAcct").disabled = false; $("delAcct").textContent = t("acct.delete"); $("acctMsg").textContent = ""; }
+$("delAcct").onclick = async () => {
+  if (!cloud.user) return;
+  if (!delArmed) {
+    delArmed = true; $("delAcct").textContent = t("acct.ask");
+    const n = allGames().filter(g => g.cloud && g.owner === cloud.user.uid).length;
+    $("acctMsg").textContent = n ? t("acct.warn", { n: nn(n, "n.spel", "n.spellen") }) : t("acct.warn0");
+    return;
+  }
+  $("delAcct").disabled = true;
+  const ok = await deleteAccount();
+  if (!ok) { delArmed = false; $("delAcct").disabled = false; $("delAcct").textContent = t("acct.delete"); }
+};
+
+// elke melding krijgt een × om hem weg te klikken
+const MSG_SEL = "#toolMsg,#acMsg,#plMsg,#editMsg,#ngMsg,#saveMsg,#transferMsg,#acctMsg,.loginmsg";
+function syncCloser(el) {
+  const b = el.querySelector(":scope > .mclose");
+  const txt = [...el.childNodes].filter(n => n !== b).map(n => n.textContent).join("").trim();
+  if (txt && !b) {
+    const x = document.createElement("button"); x.type = "button"; x.className = "mclose"; x.textContent = "×";
+    x.setAttribute("aria-label", t("nt.close"));
+    x.onclick = () => { el.textContent = ""; if (el.id === "acctMsg") resetDel(); };
+    el.classList.add("hasclose"); el.append(x);
+  } else if (!txt && b) { b.remove(); el.classList.remove("hasclose"); }
+}
+new MutationObserver(ms => {
+  const seen = new Set();
+  for (const m of ms) {
+    const n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    const el = n && n.closest(MSG_SEL); if (el) seen.add(el);
+    m.addedNodes.forEach(a => { if (a.nodeType === 1) { if (a.matches(MSG_SEL)) seen.add(a); a.querySelectorAll(MSG_SEL).forEach(e => seen.add(e)); } });
+  }
+  seen.forEach(syncCloser);
+}).observe(document.body, { childList: true, subtree: true, characterData: true });
+document.querySelectorAll(MSG_SEL).forEach(syncCloser);
+
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
 function renderAccount() {
   const a = $("account");
@@ -660,26 +699,15 @@ function renderAccount() {
   if (cloud.loading) { a.innerHTML = `<button type="button" class="google big" disabled>${GOOGLE_G}${esc(t("login"))}</button>`; return; }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
-    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>
-      <button type="button" class="danger-outline" id="delAcct">${esc(t("acct.delete"))}</button><p class="hint warnmsg" id="acctMsg" role="status"></p>`;
+    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>`;
     a.querySelector("b").textContent = cloud.user.email || cloud.user.displayName || "Google";
     $("logoutBtn").onclick = logout;
-    let armed = false;
-    $("delAcct").onclick = async () => {
-      if (!armed) {
-        armed = true; $("delAcct").textContent = t("acct.ask");
-        const n = allGames().filter(g => g.cloud && g.owner === cloud.user.uid).length;
-        $("acctMsg").textContent = n ? t("acct.warn", { n: nn(n, "n.spel", "n.spellen") }) : t("acct.warn0");
-        return;
-      }
-      $("delAcct").disabled = true;
-      const ok = await deleteAccount();
-      if (!ok && $("delAcct")) { $("delAcct").disabled = false; armed = false; $("delAcct").textContent = t("acct.delete"); }
-    };
+    $("setWho").textContent = t("loggedInAs") + " " + (cloud.user.email || cloud.user.displayName || "Google");
+    resetDel();
   } else {
     // lukt het snelle inloggen niet, dan verschijnt een tweede knop met de andere (Firebase-)manier
     a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`
-      + (cloud.loginFailed ? `<p class="hint warnmsg" role="status">${esc(cloud.loginFailed)}</p><button type="button" id="loginAlt">${esc(t("login.alt"))}</button>` : "");
+      + (cloud.loginFailed ? `<p class="hint warnmsg loginmsg" role="status">${esc(cloud.loginFailed)}</p><button type="button" id="loginAlt">${esc(t("login.alt"))}</button>` : "");
     $("loginBtn").onclick = () => login();
     if ($("loginAlt")) $("loginAlt").onclick = () => login(true);
   }

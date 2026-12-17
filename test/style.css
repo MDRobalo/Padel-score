@@ -489,3 +489,4 @@ body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #
 .acsrc{margin:4px 0 0;font-size:.8rem}
 .setsec .check{display:flex;align-items:flex-start;gap:12px}.setsec .check input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--court)}
 .manualbtn{display:flex;align-items:center;justify-content:center;text-decoration:none;background:transparent;border:2px solid var(--court);color:var(--court)}
+.hasclose{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.mclose{flex:none;width:28px;height:28px;padding:0;border-radius:50%;border:1px solid currentColor;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;opacity:.75}.mclose:hover{opacity:1}
