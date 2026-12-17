@@ -246,7 +246,10 @@ async function checkUpdate() {
     sessionStorage.setItem("padel-herladen", v); location.reload();
   } catch (e) {}
 }
-window.addEventListener("load", () => setTimeout(checkUpdate, 1500));
+if (document.readyState === "complete") setTimeout(checkUpdate, 1500); else window.addEventListener("load", () => setTimeout(checkUpdate, 1500));
+// GitHub Pages zet een nieuwe versie niet overal tegelijk klaar: zolang de app open staat elke 5 minuten opnieuw kijken
+setInterval(() => { if (document.visibilityState === "visible") checkUpdate(); }, 5 * 60e3);
+window.addEventListener("pageshow", e => { if (e.persisted) checkUpdate(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {}));
