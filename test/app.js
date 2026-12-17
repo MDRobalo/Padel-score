@@ -211,6 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-17h", items: ["wn.h1"] },
   { id: "2026-12-17g", items: ["wn.g1", "wn.g2", "wn.g3", "wn.g4", "wn.g5"] },
   { id: "2026-12-17f", items: ["wn.f1", "wn.f2", "wn.f3", "wn.f4"] },
   { id: "2026-12-17", items: ["wn.i1", "wn.i2", "wn.i3", "wn.i4", "wn.i5", "wn.i6", "wn.i7"] },
@@ -891,7 +892,7 @@ $("clubSearch").oninput = () => renderBooking();
 // anders met OpenStreetMap. Kiezen vult naam, plaats en website in; de speler hoeft geen link te plakken.
 const placesKey = () => (window.PADEL_FIREBASE || {}).googlePlacesKey || "";
 async function searchPlaces(q) {
-  if (placesKey()) {
+  if (placesKey()) try {
     const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Goog-Api-Key": placesKey(),
@@ -903,8 +904,7 @@ async function searchPlaces(q) {
     return { src: "Google", list: (j.places || []).map(p => {
       const city = ((p.addressComponents || []).find(c => (c.types || []).includes("locality")) || {}).longText || "";
       return { name: (p.displayName || {}).text || "", address: p.formattedAddress || "", city, url: p.websiteUri || p.googleMapsUri || "" };
-    }) };
-  }
+    }) };  } catch (e) { console.warn("Google-zoeken mislukt, OpenStreetMap gebruikt", e); }
   const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=8&countrycodes=nl,be&q=" + encodeURIComponent(/padel/i.test(q) ? q : "padel " + q);
   const r = await fetch(u, { headers: { "Accept-Language": "nl" } });
   if (!r.ok) throw new Error("OpenStreetMap " + r.status);
