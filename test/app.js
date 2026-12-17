@@ -1186,9 +1186,11 @@ function renderGames() {
   $("gameList").innerHTML = list.length ? list.map(x => `<div class="gwrap" data-id="${esc(x.id)}"><div class="grow"><button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
       <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
       <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>${isOwn(x) ? `<button type="button" class="trash gdel" aria-label="${esc(t("trash", { name: x.name }))}">${TRASH}</button>` : ""}</div>
+      <div class="gacts"><button type="button" data-act="edit">${esc(t("tools.players"))}</button>${x.cloud ? `<button type="button" data-act="share">${esc(t("ga.share"))}</button>` : ""}${cloud.user ? `<button type="button" data-act="book">${esc(t("ga.book"))}</button>` : ""}</div>
       <div class="gask" hidden><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
     : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
   $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
+  $("gameList").querySelectorAll(".gacts button").forEach(b => b.onclick = () => gameAction(b.closest(".gwrap").dataset.id, b.dataset.act));
   $("gameList").querySelectorAll(".gwrap").forEach(w => {
     const del = w.querySelector(".gdel"); if (!del) return;
     const ask = w.querySelector(".gask");
@@ -1396,6 +1398,8 @@ function render() {
   $("undo").disabled = L.history.length === 0;
   renderScoring(g, canPick);
   renderPlanned(g);
+  const hideTip = (() => { try { return localStorage.getItem("padel-booktip-" + g.id) === "1"; } catch (e) { return false; } })();
+  $("bookTip").hidden = !cloud.user || hideTip || g.sessions.length > 0 || (Array.isArray(g.planned) && g.planned.length > 0);
   const lastS = g.sessions[0];
   $("shareLast").hidden = !(lastS && isFresh(g) && Date.now() - new Date(lastS.date).getTime() < 3 * 3600e3);
   renderPlayMode(g);
@@ -1567,17 +1571,43 @@ function renderArchive(g) {
   });
 }
 
+// ---------- Mijn spellen: spelers aanpassen, delen en baan boeken per spel ----------
+function selectGame(id) {
+  if (!(store.games[id] || (temp && temp.id === id))) return false;
+  if (store.currentId !== id) {
+    if (typeof saveDisarm === "function") saveDisarm();
+    store.currentId = id; saveLocal(); watchCurrent();
+  }
+  return true;
+}
+function openGameEdit(mode) {
+  const g = current(); if (!g) return;
+  const own = isOwn(g);
+  $("gameEditTitle").textContent = g.name;
+  $("gameEdit").hidden = false; $("editMsg").textContent = "";
+  $("renameForm").hidden = mode !== "edit"; $("shareLink").hidden = true;
+  $("shareInfo").hidden = mode !== "share";
+  $("shareInfo").textContent = g.cloud
+    ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
+    : t("share.temp");
+  setTimeout(() => $("gameEdit").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+}
+function closeGameEdit() { $("gameEdit").hidden = true; $("renameForm").hidden = true; $("shareLink").hidden = true; }
+$("gameEditClose").onclick = closeGameEdit;
+function gameAction(id, act) {
+  if (!selectGame(id)) return;
+  if (act === "edit") { openGameEdit("edit"); openRename(); }
+  else if (act === "share") { openGameEdit("share"); shareGame(); }
+  else if (act === "book") { closeGameEdit(); go("clubs"); }
+}
+
 // ---------- Menu: dit spel ----------
 function renderMenu(g) {
   if (!g) return;
   $("thisGameTitle").textContent = g.name;
-  $("shareBtn").hidden = !g.cloud;
   $("saveBtn").hidden = !!g.cloud;
   const own = !g.cloud || (!!cloud.user && g.owner === cloud.user.uid);
   $("deleteGame").hidden = !own;
-  $("shareInfo").textContent = g.cloud
-    ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
-    : t("share.temp");
 }
 
 // Spelers en duo's aanpassen; nieuwe spelers toevoegen en weer weghalen
@@ -1589,7 +1619,7 @@ function rnRelabel() {
   });
 }
 function rnAddInput(name, pid, focus) {
-  const n = rnInputs().length; if (n >= MAX_PLAYERS) { $("toolMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
+  const n = rnInputs().length; if (n >= MAX_PLAYERS) { $("editMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
   const inp = playerRow($("rnPlayers"), { label: pid ? t("ng.player", { n: n + 1 }) : t("rn.newPlayer"), value: name, pid, trash: !pid, onInput: () => rnRefresh(), onTrash: () => { rnRelabel(); rnRefresh(); } });
   if (focus) { rnRefresh(); inp.focus(); }
 }
@@ -1605,7 +1635,7 @@ function rnRefresh(want) {
   me.innerHTML = `<option value="">${esc(t("rn.nobody"))}</option>` + opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = [...me.options].some(o => o.value === was) ? was : "";
 }
-$("renameBtn").onclick = () => {
+function openRename() {
   const g = current(); if (!g) return;
   $("rnName").value = g.name; $("rnPlayers").innerHTML = "";
   g.players.forEach(p => rnAddInput(p.name, p.id, false));
@@ -1614,22 +1644,22 @@ $("renameBtn").onclick = () => {
   const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
   rnRefresh([...inTeams, ...rest]);
   const me = myPid(g); $("rnMeRow").hidden = !cloud.user; $("rnMe").value = me ? String(idx(me)) : "";
-  $("renameForm").hidden = false; $("toolMsg").textContent = "";
-};
+  $("renameForm").hidden = false; $("editMsg").textContent = "";
+}
 $("rnAdd").onclick = () => rnAddInput("", "", true);
-$("rnCancel").onclick = () => { $("renameForm").hidden = true; };
+$("rnCancel").onclick = () => { $("renameForm").hidden = true; closeGameEdit(); };
 $("renameForm").addEventListener("submit", e => {
   e.preventDefault();
   const g = current(); if (!g) return;
   const rows = rnInputs().map((x, i) => ({ i, pid: x.dataset.pid, name: x.value.trim() }));
-  if (rows.some(r => r.pid && !r.name)) { $("toolMsg").textContent = t("err.existingName"); return; }
+  if (rows.some(r => r.pid && !r.name)) { $("editMsg").textContent = t("err.existingName"); return; }
   const named = rows.filter(r => r.name);
-  if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("toolMsg").textContent = t("err.unique"); return; }
+  if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("editMsg").textContent = t("err.unique"); return; }
   const duoIdx = readDuos($("rnDuos")).map(p => p.map(Number));
   const picks = duoIdx.flat();
-  if (picks.some(i => !rows[i] || !rows[i].name)) { $("toolMsg").textContent = t("err.names"); return; }
-  if (new Set(picks).size < picks.length) { $("toolMsg").textContent = t("err.oneDuo"); return; }
-  if (duoIdx.length < 2) { $("toolMsg").textContent = t("err.twoDuos"); return; }
+  if (picks.some(i => !rows[i] || !rows[i].name)) { $("editMsg").textContent = t("err.names"); return; }
+  if (new Set(picks).size < picks.length) { $("editMsg").textContent = t("err.oneDuo"); return; }
+  if (duoIdx.length < 2) { $("editMsg").textContent = t("err.twoDuos"); return; }
   const name = $("rnName").value.trim(), meSel = $("rnMe").value, uid = cloud.user && cloud.user.uid;
   const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
   mutate(x => {
@@ -1651,7 +1681,8 @@ $("renameForm").addEventListener("submit", e => {
     }
   });
   $("renameForm").hidden = true;
-  $("toolMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
+  $("editMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
+  if (current()) $("gameEditTitle").textContent = current().name;
 });
 
 // Oud spel met een lange, willekeurige id: de maker krijgt bij delen een nieuwe, leesbare id.
@@ -1672,17 +1703,18 @@ async function shortenId(g) {
   saveLocal(); watchCurrent(); render();
   return store.games[id];
 }
-$("shareBtn").onclick = async () => {
+async function shareGame() {
   let g = current(); if (!g || !g.cloud) return;
   if (!niceId(g.id) && isOwn(g)) {
-    try { g = await shortenId(g); } catch (e) { $("toolMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
+    try { g = await shortenId(g); } catch (e) { $("editMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
   }
   const url = location.origin + location.pathname + "#spel/" + g.id;
   const box = $("shareLink"); box.value = url; box.hidden = false;
-  const done = () => { box.hidden = true; $("toolMsg").textContent = ""; menuOpen = false; render(); notice(t("share.copied")); };
-  const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = t("share.copyFail"); };
+  const done = () => { box.hidden = true; $("editMsg").textContent = t("share.copied"); notice(t("share.copied")); };
+  const fail = () => { box.focus(); box.select(); $("editMsg").textContent = t("share.copyFail"); };
   try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
-};
+}
+
 (() => {
   const btn = $("deleteGame"); let on = false, tm = null;
   btn.onclick = async () => {
@@ -1711,6 +1743,9 @@ async function deleteGame(g, fail) {
   notice(t("del.done", { name: g.name }));
   return true;
 }
+
+$("bookTipGo").onclick = () => go("clubs");
+$("bookTipNo").onclick = () => { const g = current(); try { if (g) localStorage.setItem("padel-booktip-" + g.id, "1"); } catch (e) {} $("bookTip").hidden = true; };
 
 // ---------- Telling kiezen, sets, wisselvoorstel ----------
 function renderScoring(g, canPick) {

@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612170915">
+<link rel="stylesheet" href="style.css?v=202612170930">
 </head>
 <body>
 <div class="wrap">
@@ -58,27 +58,10 @@
       <p class="eyebrow" data-i18n="menu.thisGame">Dit spel</p>
       <h3 id="thisGameTitle"></h3>
       <div class="bar" id="gameTools">
-        <button id="renameBtn" type="button" data-i18n="tools.players">Spelers en duo's</button>
-        <button id="shareBtn" type="button" data-i18n="tools.share">Deellink kopiëren</button>
         <label class="field clubfield"><span data-i18n="book.club">Vaste club voor dit spel</span><select id="clubSel"></select></label>
         <button id="saveBtn" type="button" class="primary" data-i18n="tools.save">Inloggen en opslaan</button>
         <button id="deleteGame" type="button" class="danger-outline" data-i18n="tools.delete">Spel verwijderen</button>
       </div>
-      <p class="hint" id="shareInfo"></p>
-      <input id="shareLink" class="sharelink" type="text" readonly hidden data-i18n-aria="tools.share">
-      <form class="gform" id="renameForm" hidden autocomplete="off">
-        <label class="full"><span data-i18n="rn.name">Naam van het spel</span><input id="rnName" type="text" maxlength="40"></label>
-        <div class="egrid" id="rnPlayers"></div>
-        <div class="bar"><button type="button" id="rnAdd" data-i18n="rn.add">+ Nieuwe speler</button></div>
-        <fieldset class="duopick">
-          <legend data-i18n="rn.duos">Duo's</legend>
-          <div id="rnDuos"></div>
-        </fieldset>
-        <p class="hint" id="rnLeft"></p>
-        <label class="full" id="rnMeRow" hidden><span data-i18n="rn.me">Jij bent</span><select id="rnMe"></select></label>
-        <p class="hint" data-i18n="rn.keep">Alle scores blijven staan.</p>
-        <div class="ebar"><button type="button" id="rnCancel" data-i18n="cancel">Annuleren</button><button type="submit" class="esave" data-i18n="save">Opslaan</button></div>
-      </form>
       <p class="hint" id="toolMsg" role="status"></p>
     </div>
   </section>
@@ -190,6 +173,26 @@
   <section class="view" id="viewGames" hidden aria-labelledby="gamesTitle">
     <h2 class="vtitle" id="gamesTitle"></h2>
     <div class="glist" id="gameList"></div>
+    <!-- Spel bewerken of delen vanuit Mijn spellen -->
+    <div class="gedit" id="gameEdit" hidden>
+      <div class="gedit-head"><h3 id="gameEditTitle"></h3><button type="button" class="pdel" id="gameEditClose" aria-label="Sluiten">×</button></div>
+      <p class="hint" id="shareInfo"></p>
+        <input id="shareLink" class="sharelink" type="text" readonly hidden data-i18n-aria="tools.share">
+        <form class="gform" id="renameForm" hidden autocomplete="off">
+          <label class="full"><span data-i18n="rn.name">Naam van het spel</span><input id="rnName" type="text" maxlength="40"></label>
+          <div class="egrid" id="rnPlayers"></div>
+          <div class="bar"><button type="button" id="rnAdd" data-i18n="rn.add">+ Nieuwe speler</button></div>
+          <fieldset class="duopick">
+            <legend data-i18n="rn.duos">Duo's</legend>
+            <div id="rnDuos"></div>
+          </fieldset>
+          <p class="hint" id="rnLeft"></p>
+          <label class="full" id="rnMeRow" hidden><span data-i18n="rn.me">Jij bent</span><select id="rnMe"></select></label>
+          <p class="hint" data-i18n="rn.keep">Alle scores blijven staan.</p>
+          <div class="ebar"><button type="button" id="rnCancel" data-i18n="cancel">Annuleren</button><button type="submit" class="esave" data-i18n="save">Opslaan</button></div>
+        </form>
+      <p class="hint" id="editMsg" role="status"></p>
+    </div>
     <div class="bar"><button id="newGameBtn" type="button" class="primary" data-i18n="games.new">+ Nieuw spel starten</button></div>
 
     <form class="gform card" id="newGame" hidden autocomplete="off">
@@ -234,6 +237,10 @@
     <button type="button" class="playbtn" id="playBtn" data-i18n="pm.open">Spelmodus: grote knoppen</button>
     <div class="section" data-i18n="stand.duos">Duo's deze sessie</div>
     <p class="hint" id="pickHint" hidden data-i18n="stand.pickHint"></p>
+    <div class="booktip" id="bookTip" hidden>
+      <span><b data-i18n="bt.title">Baan boeken voor dit spel?</b><small data-i18n="bt.sub">Kies een club, boek je baan en plan de sessie meteen in.</small></span>
+      <span class="booktip-btns"><button type="button" class="primary" id="bookTipGo" data-i18n="ga.book">Baan boeken</button><button type="button" id="bookTipNo" data-i18n="bt.no">Niet nu</button></span>
+    </div>
     <div class="planned" id="standPlanned" hidden><h4 data-i18n="bk.planned">Gepland</h4><ul></ul></div>
     <div class="rot" id="rotBox" hidden><span id="rotText"></span><button type="button" id="rotUse" data-i18n="rot.use">Gebruik voorstel</button></div>
     <div class="teams" id="teams"></div>
@@ -308,8 +315,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612170915"></script>
-<script src="i18n.js?v=202612170915"></script>
-<script src="app.js?v=202612170915"></script>
+<script src="firebase-config.js?v=202612170930"></script>
+<script src="i18n.js?v=202612170930"></script>
+<script src="app.js?v=202612170930"></script>
 </body>
 </html>

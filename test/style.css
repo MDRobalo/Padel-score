@@ -446,3 +446,15 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 .gamehead .eyebrow{font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .gamehead h2{margin:0;font-family:var(--display);font-weight:800;font-size:1.6rem;line-height:1.05;text-transform:uppercase;letter-spacing:.02em;color:var(--court);overflow-wrap:anywhere}
 .sheet-card input,.sheet-card select{height:46px;font-size:1rem}
+
+/* Mijn spellen: knoppen per spel en de bewerk-kaart */
+.gacts{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.gacts button{padding:8px 12px;border-radius:10px;font-size:.88rem;font-weight:600}
+.gedit{margin-top:14px;padding:14px;border:1px solid var(--court);border-radius:14px;background:var(--surface);display:flex;flex-direction:column;gap:10px}
+.gedit-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gedit-head h3{margin:0;font-family:var(--display);text-transform:uppercase;font-size:1.2rem;color:var(--court)}
+.gedit .pdel{width:36px;height:36px;padding:0;border-radius:50%;font-size:1.2rem}
+/* Snelkoppeling: baan boeken na het aanmaken van een spel */
+.booktip{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--court);border-radius:14px;background:color-mix(in srgb,var(--court) 8%,var(--surface))}
+.booktip small{display:block;color:var(--muted);font-size:.86rem;margin-top:2px}
+.booktip-btns{display:flex;gap:8px}.booktip-btns button{flex:1;padding:10px;border-radius:12px;font-weight:700}
