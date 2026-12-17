@@ -786,7 +786,7 @@ function statsHtml(st) {
 function renderStart() {
   const u = cloud.user;
   $("profileIn").hidden = !u; $("profileOut").hidden = !!u;
-  $("tryBox").hidden = !!u;
+  $("tryBox").hidden = !!u; $("menuManual").hidden = !u;
   if (!u) return;
   const name = u.displayName || (u.email || "").split("@")[0] || "";
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });

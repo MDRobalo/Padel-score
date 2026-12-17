@@ -488,3 +488,4 @@ body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #
 #acResults small{color:var(--muted);font-size:.82rem}
 .acsrc{margin:4px 0 0;font-size:.8rem}
 .setsec .check{display:flex;align-items:flex-start;gap:12px}.setsec .check input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--court)}
+.manualbtn{display:flex;align-items:center;justify-content:center;text-decoration:none;background:transparent;border:2px solid var(--court);color:var(--court)}
