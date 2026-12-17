@@ -430,3 +430,19 @@ a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border
 #viewFriends h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 6px;color:var(--court)}
 #loginAlt{width:100%;padding:12px;border-radius:12px;font-weight:600;margin-top:8px}
 .lockd{font-size:.8rem;color:var(--muted);white-space:nowrap;align-self:center}
+
+/* Inplannen: datum op eigen regel, tijd en padelduur naast elkaar, alles binnen het venster */
+.sheet{overflow-y:auto}
+.sheet-card{box-sizing:border-box;max-height:calc(100dvh - 24px);overflow-y:auto}
+.sheet-card .field{min-width:0}
+.sheet-card input,.sheet-card select{width:100%;box-sizing:border-box;min-width:0}
+.bkrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.planhint{margin:0 0 6px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--court) 10%,var(--surface));color:var(--fg)}
+/* Wat is er nieuw */
+.wnlist{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;line-height:1.4}
+
+/* Naam van het open spel boven de tabbladen */
+.gamehead{display:flex;flex-direction:column;gap:2px;margin:2px 0 -2px}
+.gamehead .eyebrow{font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.gamehead h2{margin:0;font-family:var(--display);font-weight:800;font-size:1.6rem;line-height:1.05;text-transform:uppercase;letter-spacing:.02em;color:var(--court);overflow-wrap:anywhere}
+.sheet-card input,.sheet-card select{height:46px;font-size:1rem}

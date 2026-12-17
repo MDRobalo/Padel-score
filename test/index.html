@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612162341">
+<link rel="stylesheet" href="style.css?v=202612170915">
 </head>
 <body>
 <div class="wrap">
@@ -98,7 +98,6 @@
       <div class="mates" id="matesBox">
         <h3 data-i18n="mates.title">Medespelers</h3>
         <div class="matelist" id="mateList"></div>
-        <label class="check" id="notifyRow" hidden><input type="checkbox" id="notifyChk"><span data-i18n="nt.toggle">Meldingen op dit apparaat als iemand een sessie opslaat</span></label>
         <label class="check"><input type="checkbox" id="profVisible"><span data-i18n="prof.visible">Mijn profiel is zichtbaar voor medespelers</span></label>
       </div>
     </div>
@@ -118,8 +117,7 @@
       <button type="button" class="primary" id="installBtn" hidden data-i18n="inst.btn">Installeren</button>
     </div>
     <div class="planned" id="myPlanned" hidden><h4 data-i18n="bk.mine">Mijn planning</h4><ul></ul></div>
-    <a class="manual" href="../handleiding.html" data-i18n="start.manual">Handleiding: zo werkt de app</a>
-    <p class="legal"><a href="privacy.html" data-i18n="start.privacy">Privacyverklaring</a></p>
+    <p class="legal"><a href="../handleiding.html" data-i18n="start.manualShort">Handleiding</a> · <a href="privacy.html" data-i18n="start.privacy">Privacyverklaring</a></p>
   </section>
 
   <!-- Padelclubs: zoeken en baan boeken (alleen ingelogd) -->
@@ -196,6 +194,7 @@
 
     <form class="gform card" id="newGame" hidden autocomplete="off">
       <h3 data-i18n="ng.title">Nieuw spel</h3>
+      <p class="hint planhint" id="ngPlanHint" hidden></p>
       <label class="full"><span data-i18n="ng.name">Naam van het spel</span><input id="ngName" type="text" maxlength="40" data-i18n-ph="ng.namePh"></label>
       <div class="egrid" id="ngPlayers"></div>
       <div class="bar"><button type="button" id="ngAddPlayer" data-i18n="ng.addPlayer">+ Speler toevoegen</button></div>
@@ -211,6 +210,7 @@
     </form>
   </section>
 
+  <div class="gamehead" id="gameHead" hidden><span class="eyebrow" data-i18n="gh.game">Spel</span><h2 id="gameHeadName"></h2></div>
   <div class="unsaved" id="unsavedBox" hidden><span id="unsavedText"></span><button type="button" id="unsavedLogin" class="primary"></button><button type="button" id="unsavedDiscard" class="danger-outline" hidden></button></div>
   <nav class="tabs" id="tabs" data-i18n-aria="tabs.label" hidden>
     <a href="#stand" data-view="stand" data-i18n="tab.stand">Stand</a>
@@ -255,10 +255,19 @@
       <h3 id="bookAskText"></h3>
       <p class="hint" data-i18n="bk.hint">Dan zet ik de sessie met club en datum in je planning.</p>
       <div class="field" id="bkGameRow"><label for="bkGame" data-i18n="bk.game">Spel</label><select id="bkGame"></select></div>
-      <div class="bkrow"><div class="field"><label for="bkDate" data-i18n="bk.date">Datum</label><input type="date" id="bkDate"></div>
-      <div class="field"><label for="bkTime" data-i18n="bk.time">Tijd</label><input type="time" id="bkTime" step="900"></div></div>
-      <div class="field"><label for="bkDur" data-i18n="bk.dur">Padelduur</label><select id="bkDur"><option value="60">60 min</option><option value="90" selected>90 min</option><option value="120">120 min</option></select></div>
+      <p class="hint" id="bkNewHint" hidden data-i18n="bk.newHint">Na "Ja, inplannen" maak je het nieuwe spel aan; de boeking komt daarna in de planning van dat spel.</p>
+      <div class="field"><label for="bkDate" data-i18n="bk.date">Datum</label><input type="date" id="bkDate"></div>
+      <div class="bkrow"><div class="field"><label for="bkTime" data-i18n="bk.time">Tijd</label><input type="time" id="bkTime" step="900"></div>
+      <div class="field"><label for="bkDur" data-i18n="bk.dur">Padelduur</label><select id="bkDur"><option value="60">60 min</option><option value="90" selected>90 min</option><option value="120">120 min</option></select></div></div>
       <div class="sheet-btns"><button type="button" id="bkNo" data-i18n="bk.no">Nee, niet geboekt</button><button type="button" class="primary" id="bkYes" data-i18n="bk.yes">Ja, inplannen</button></div>
+    </div>
+  </div>
+
+  <div class="sheet" id="whatsNew" hidden role="dialog" aria-modal="true" aria-labelledby="wnTitle">
+    <div class="sheet-card">
+      <h3 id="wnTitle" data-i18n="wn.title">Nieuw in Padel Games</h3>
+      <ul class="wnlist" id="wnList"></ul>
+      <div class="sheet-btns"><button type="button" class="primary" id="wnClose" data-i18n="wn.ok">Top, verder</button></div>
     </div>
   </div>
 
@@ -299,8 +308,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612162341"></script>
-<script src="i18n.js?v=202612162341"></script>
-<script src="app.js?v=202612162341"></script>
+<script src="firebase-config.js?v=202612170915"></script>
+<script src="i18n.js?v=202612170915"></script>
+<script src="app.js?v=202612170915"></script>
 </body>
 </html>

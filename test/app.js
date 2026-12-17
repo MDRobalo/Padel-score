@@ -205,18 +205,19 @@ function notifyNew(old, fresh) {
     } catch (e) {}
   });
 }
-function renderNotify() {
-  const ok = "Notification" in window;
-  $("notifyRow").hidden = !ok || !cloud.user;
-  if (ok) $("notifyChk").checked = Notification.permission === "granted" && localStorage.getItem("padel-notify") === "1";
+function renderNotify() {}
+
+// ---------- Eenmalig: wat is er nieuw ----------
+const WN_KEY = LKEY + "-nieuw-2026-12";
+const WN_ITEMS = ["wn.i1", "wn.i2", "wn.i3", "wn.i4", "wn.i5", "wn.i6", "wn.i7"];
+function maybeWhatsNew() {
+  let seen = false; try { seen = localStorage.getItem(WN_KEY) === "1"; } catch (e) {}
+  if (seen || navigator.webdriver && !window.__showWhatsNew || currentView() !== "start" || !$("bookAsk").hidden) return;
+  $("wnList").innerHTML = WN_ITEMS.map(k => `<li>${esc(t(k))}</li>`).join("");
+  $("whatsNew").hidden = false;
 }
-$("notifyChk").onchange = async () => {
-  if (!$("notifyChk").checked) { localStorage.setItem("padel-notify", "0"); return; }
-  let p = Notification.permission;
-  if (p === "default") { try { p = await Notification.requestPermission(); } catch (e) {} }
-  if (p === "granted") { localStorage.setItem("padel-notify", "1"); notice(t("nt.on")); }
-  else { $("notifyChk").checked = false; notice(t("nt.denied")); }
-};
+$("wnClose").onclick = () => { $("whatsNew").hidden = true; try { localStorage.setItem(WN_KEY, "1"); } catch (e) {} };
+setTimeout(maybeWhatsNew, 1200);
 
 // ---------- Installeren en offline ----------
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
@@ -332,6 +333,7 @@ function initFastLogin(clientId) {
         const done = cloud.loginDone; cloud.loginDone = null; cloud.loginStarted = 0;
         try {
           if (r.error) throw new Error(r.error_description || r.error);
+          cloud.justSignedIn = true;
           await cloud.auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(null, r.access_token));
           cloud.loginFailed = "";
         } catch (e) { loginTrouble(t("login.fail", { msg: e.message }), e); }
@@ -346,6 +348,25 @@ function initFastLogin(clientId) {
       },
     });
   }).catch(() => {});
+}
+// Inloggen bijhouden (zichtbaar in de Firebase-console, collectie "users"): aantal keer ingelogd,
+// aantal bezoeken als ingelogde gebruiker, en wanneer voor het eerst en voor het laatst.
+async function trackLogin() {
+  const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
+  cloud.tracked = u.uid;
+  const signedIn = !!cloud.justSignedIn; cloud.justSignedIn = false;
+  try {
+    const ref = cloud.db.collection("users").doc(u.uid), d = await ref.get(), o = d.exists ? d.data() : {}, now = Date.now();
+    await ref.set({
+      name: (u.displayName || "").slice(0, 60),
+      logins: (Number(o.logins) || 0) + (signedIn || !d.exists ? 1 : 0),
+      visits: (Number(o.visits) || 0) + 1,
+      firstLogin: Number(o.firstLogin) || now,
+      lastLogin: signedIn || !d.exists ? now : (Number(o.lastLogin) || now),
+      lastVisit: now,
+      platform: standalone() ? "app" : "browser",
+    });
+  } catch (e) {}
 }
 function loginTrouble(msg, err) {
   if (cloud.user) return;
@@ -367,7 +388,7 @@ async function login(useFirebase) {
   }
   const p = new firebase.auth.GoogleAuthProvider();
   p.setCustomParameters({ prompt: "select_account" });
-  try { await cloud.auth.signInWithPopup(p); }
+  try { cloud.justSignedIn = true; await cloud.auth.signInWithPopup(p); }
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
     else if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
@@ -402,6 +423,7 @@ async function deleteAccount() {
     await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
     await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
     await planRef(u.uid).delete().catch(() => {});
+    await cloud.db.collection("users").doc(u.uid).delete().catch(() => {});
     if (u.email) await emailRef(await mailKey(u.email)).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
@@ -436,7 +458,7 @@ async function onAuth() {
       });
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
-  loadOwnProfile(); loadSocial(); loadMyPlans();
+  loadOwnProfile(); loadSocial(); loadMyPlans(); trackLogin();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -582,6 +604,9 @@ function route() {
   if (v === "clubs") loadClubs();
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
+  // naam van het open spel bovenaan, boven Stand / Sessies / Ranglijst
+  $("gameHead").hidden = !inGame || !current();
+  if (current()) $("gameHeadName").textContent = current().name;
   $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
   if (!$("unsavedBox").hidden) {
     // niet ingelogd: inloggen en opslaan; wel ingelogd (spel stond al open): zelf kiezen tussen opslaan en weggooien
@@ -612,7 +637,7 @@ document.querySelector("h1 .home").addEventListener("click", e => {
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
 $("closeMenu").onclick = () => setMenu(false);
-document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; }));
+document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; setTimeout(render, 0); }));
 $("langBtn").onclick = () => {
   lang = lang === "nl" ? "en" : "nl";
   try { localStorage.setItem("padel-lang", lang); } catch (e) {}
@@ -846,10 +871,11 @@ function askBooking() {
   const club = findClub(b.club); if (!club) return;
   const games = allGames();
   $("bookAskText").textContent = t("bk.ask", { name: club.name });
-  $("bkGame").innerHTML = `<option value="">${esc(t("bk.noGameOpt"))}</option>` + games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
+  $("bkGame").innerHTML = `<option value="">${esc(t("bk.noGameOpt"))}</option>` + games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("")
+    + `<option value="__new">${esc(t("bk.newGame"))}</option>`;
   const pick = games.find(g => g.id === b.game) || games.find(g => g.club === b.club);
   $("bkGame").value = pick ? pick.id : "";
-  $("bkGameRow").hidden = !games.length;
+  $("bkGameRow").hidden = false; $("bkNewHint").hidden = true;
   const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
   $("bkDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   $("bkTime").value = `${pad2(Math.max(d.getHours(), 9))}:00`;
@@ -858,6 +884,8 @@ function askBooking() {
 }
 const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
 $("bkNo").onclick = closeBookAsk;
+$("bkGame").onchange = () => { $("bkNewHint").hidden = $("bkGame").value !== "__new"; };
+let pendingPlan = null; // boeking die wacht op een nieuw spel
 $("bkYes").onclick = () => {
   const b = pendingBooking(), club = b && findClub(b.club), id = $("bkGame").value;
   if (!club || !$("bkDate").value) return;
@@ -866,6 +894,14 @@ $("bkYes").onclick = () => {
   const dur = [60, 90, 120].includes(+$("bkDur").value) ? +$("bkDur").value : 90;
   const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), dur, by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
   closeBookAsk();
+  if (id === "__new") { // nieuw spel: eerst aanmaken, daarna de boeking erin zetten
+    pendingPlan = entry;
+    showNewGame();
+    $("ngName").value = ""; $("ngPlanHint").hidden = false;
+    $("ngPlanHint").textContent = t("bk.ngHint", { name: club.name, when: whenText(entry.date, entry.dur) });
+    setTimeout(() => $("ngName").focus(), 50);
+    return;
+  }
   if (!id) { // geen spel: in je eigen planning
     myPlans = [...myPlans.filter(p => new Date(p.date).getTime() > Date.now() - 12 * 3600e3), entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
     saveMyPlans(); go("start"); render();
@@ -1242,7 +1278,10 @@ function showNewGame() {
 }
 $("ngAddPlayer").onclick = () => ngAddInput(true);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
-$("ngCancel").onclick = () => { $("newGame").hidden = true; $("newGameBtn").hidden = false; go("start"); window.scrollTo({ top: 0 }); };
+$("ngCancel").onclick = () => {
+  // geannuleerd terwijl er een boeking wachtte: die gaat naar je eigen planning, zodat hij niet verloren gaat
+  if (pendingPlan) { myPlans = [...myPlans, pendingPlan]; pendingPlan = null; saveMyPlans(); $("ngPlanHint").hidden = true; }
+  $("newGame").hidden = true; $("newGameBtn").hidden = false; go("start"); window.scrollTo({ top: 0 }); };
 $("newGame").addEventListener("submit", async e => {
   e.preventDefault();
   const raw = ngInputs().map(x => x.value.trim());
@@ -1261,7 +1300,9 @@ $("newGame").addEventListener("submit", async e => {
     catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
   } else temp = g;
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
+  $("ngPlanHint").hidden = true;
   openGame(g.id);
+  if (pendingPlan) { const p = pendingPlan; pendingPlan = null; mutate(x => { x.planned = [...(Array.isArray(x.planned) ? x.planned : []), p]; }); go("stand"); notice(t("bk.done", { name: p.clubName, when: whenText(p.date, p.dur) })); }
 });
 
 // ---------- Stand ----------
@@ -1638,7 +1679,7 @@ $("shareBtn").onclick = async () => {
   }
   const url = location.origin + location.pathname + "#spel/" + g.id;
   const box = $("shareLink"); box.value = url; box.hidden = false;
-  const done = () => { $("toolMsg").textContent = t("share.copied"); };
+  const done = () => { box.hidden = true; $("toolMsg").textContent = ""; menuOpen = false; render(); notice(t("share.copied")); };
   const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = t("share.copyFail"); };
   try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
 };
