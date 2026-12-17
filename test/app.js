@@ -1212,15 +1212,25 @@ function renderPlanned(g) {
 const dirRef = uid => cloud.db.collection("directory").doc(uid);
 const folRef = uid => cloud.db.collection("follows").doc(uid);
 const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Zoekcodes bij een naam: het begin van elk woord (vanaf 2 letters) en elk stukje van 3 letters,
+// zodat je een speler ook vindt als je 3 letters uit het midden van zijn naam typt ("ich" vindt Michel).
 function nameTokens(name) {
-  const set = new Set();
-  norm(name).split(/[^a-z0-9]+/).filter(Boolean).forEach(w => { for (let k = 2; k <= Math.min(w.length, 12); k++) set.add(w.slice(0, k)); });
-  return [...set].slice(0, 80);
+  const words = norm(name).split(/[^a-z0-9]+/).filter(Boolean), pre = new Set(), tri = new Set();
+  words.forEach(w => {
+    for (let k = 2; k <= Math.min(w.length, 12); k++) pre.add(w.slice(0, k));
+    for (let i = 0; i + 3 <= Math.min(w.length, 20); i++) tri.add(w.slice(i, i + 3));
+  });
+  return [...new Set([...pre, ...tri])].slice(0, 80);
 }
 cloud.follows = [];
 async function loadSocial() {
   const u = cloud.user; if (!u) return;
-  try { const d = await dirRef(u.uid).get(); cloud.findable = d.exists; cloud.searchName = d.exists ? d.data().name : ""; } catch (e) { cloud.findable = false; }
+  try {
+    const d = await dirRef(u.uid).get(); cloud.findable = d.exists; cloud.searchName = d.exists ? d.data().name : "";
+    // oudere vermelding zonder de 3-letterstukjes: bijwerken, dan vinden anderen je ook op een deel van je naam
+    if (d.exists && cloud.searchName && JSON.stringify(d.data().tokens || []) !== JSON.stringify(nameTokens(cloud.searchName)))
+      dirRef(u.uid).set({ name: cloud.searchName, tokens: nameTokens(cloud.searchName), updated: Date.now() }).catch(() => {});
+  } catch (e) { cloud.findable = false; }
   try { const p = await planRef(u.uid).get(); cloud.optOut = p.exists && p.data().noSearch === true; } catch (e) { cloud.optOut = false; }
   if (!cloud.findable && !cloud.optOut && (u.displayName || u.email)) { cloud.findable = true; await saveFindable(); }
   try { const d = await folRef(u.uid).get(); cloud.follows = d.exists ? (d.data().list || []) : []; } catch (e) { cloud.follows = []; }
@@ -1296,11 +1306,13 @@ async function runSearch(again) {
   if (!again && q === lastQ) return; lastQ = q;
   const box = $("searchResults");
   if (q.length < 2 || !cloud.user) { box.innerHTML = ""; return; }
-  const first = q.split(/[^a-z0-9]+/).filter(Boolean)[0] || q;
+  const words = q.split(/[^a-z0-9]+/).filter(Boolean), first = words[0] || q;
+  // begin van een woord, of (vanaf 3 letters) een stukje uit het midden van de naam
+  const keys = [...new Set([first.slice(0, 12), ...(first.length >= 3 ? [first.slice(0, 3)] : [])])];
   let rows = [];
   try {
-    const qs = await cloud.db.collection("directory").where("tokens", "array-contains", first.slice(0, 12)).limit(20).get();
-    rows = qs.docs.map(d => ({ uid: d.id, name: d.data().name })).filter(r => r.uid !== cloud.user.uid && norm(r.name).includes(q.length > 12 ? q.slice(0, 12) : q.replace(/\s+/g, " ")));
+    const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", keys).limit(50).get();
+    rows = qs.docs.map(d => ({ uid: d.id, name: d.data().name })).filter(r => r.uid !== cloud.user.uid && words.every(w => norm(r.name).includes(w)));
   } catch (e) { box.innerHTML = `<p class="hint">${esc(t("srch.fail"))}</p>`; return; }
   if (norm($("playerSearch").value).trim() !== q) return;
   box.innerHTML = rows.length ? rows.map(r => {

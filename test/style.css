@@ -541,3 +541,8 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .cask[hidden]{display:none}
 .linkbtn{background:none;border:0;color:var(--court);font:600 .95rem var(--body);text-decoration:underline;padding:8px 0;cursor:pointer}
 .cask .gbtns{display:flex;gap:8px;margin-left:auto}.cask .gbtns button{padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-weight:600;cursor:pointer}.cask .danger{background:#c0392b!important;border-color:#c0392b!important;color:#fff!important}
+/* Zoeknaam in Instellingen: zelfde lettertype en vorm als de andere velden */
+.setsec .field{display:flex;flex-direction:column;gap:6px}
+.setsec .field label{font-size:.92rem;font-weight:600;color:var(--fg)}
+.setsec .field input{font:inherit;font-size:1rem;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;min-width:0}
+.psearch,.emailfind input,.acsearch input,.addclub input{font:inherit;font-size:1rem}
