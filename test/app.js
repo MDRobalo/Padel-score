@@ -576,8 +576,8 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", ...Object.keys(GAME_VIEWS)];
-const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden"]; // alleen voor ingelogde gebruikers
+const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", ...Object.keys(GAME_VIEWS)];
+const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden", "instellingen"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
@@ -597,6 +597,7 @@ function route() {
   $("viewClubs").hidden = v !== "clubs";
   $("viewFriends").hidden = v !== "vrienden";
   $("viewStats").hidden = v !== "statistieken";
+  $("viewSettings").hidden = v !== "instellingen";
   document.querySelectorAll(".menulinks a[data-view]").forEach(a => {
     if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     a.hidden = LOGIN_VIEWS.includes(a.dataset.view) && !cloud.user;
@@ -619,7 +620,7 @@ function route() {
   // gegevens overzetten: alleen voor wie het spel heeft gemaakt
   $("transfer").hidden = v !== "stand" || !(g && g.cloud && cloud.user && g.owner === cloud.user.uid);
   $("menuPanel").hidden = !menuOpen;
-  $("thisGame").hidden = !(inGame && g);
+  $("thisGame").hidden = true; // spelbeheer staat bij Mijn spellen
   // het menu is er alleen voor wie is ingelogd
   if (!cloud.user) menuOpen = false;
   $("openMenu").hidden = !cloud.user;
@@ -646,7 +647,8 @@ $("langBtn").onclick = () => {
 };
 
 // ---------- Meldingen en account ----------
-function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+function notice(msg) { $("noticeText").textContent = msg || ""; $("notice").hidden = !msg; }
+$("noticeClose").onclick = () => notice("");
 function needLogin(whatKey) {
   notice(t("login.need", { what: t(whatKey) }));
   go("start"); window.scrollTo({ top: 0, behavior: "smooth" });
@@ -844,14 +846,66 @@ function renderBooking() {
 
 }
 $("clubSearch").oninput = () => renderBooking();
+// Club zoeken bij "Club toevoegen": met Google (Places API, als googlePlacesKey in firebase-config.js staat),
+// anders met OpenStreetMap. Kiezen vult naam, plaats en website in; de speler hoeft geen link te plakken.
+const placesKey = () => (window.PADEL_FIREBASE || {}).googlePlacesKey || "";
+async function searchPlaces(q) {
+  if (placesKey()) {
+    const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": placesKey(),
+        "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.websiteUri,places.googleMapsUri,places.addressComponents" },
+      body: JSON.stringify({ textQuery: /padel/i.test(q) ? q : "padel " + q, languageCode: "nl", regionCode: "NL", maxResultCount: 8 }),
+    });
+    if (!r.ok) throw new Error("Google " + r.status);
+    const j = await r.json();
+    return { src: "Google", list: (j.places || []).map(p => {
+      const city = ((p.addressComponents || []).find(c => (c.types || []).includes("locality")) || {}).longText || "";
+      return { name: (p.displayName || {}).text || "", address: p.formattedAddress || "", city, url: p.websiteUri || p.googleMapsUri || "" };
+    }) };
+  }
+  const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=8&countrycodes=nl,be&q=" + encodeURIComponent(/padel/i.test(q) ? q : "padel " + q);
+  const r = await fetch(u, { headers: { "Accept-Language": "nl" } });
+  if (!r.ok) throw new Error("OpenStreetMap " + r.status);
+  const j = await r.json();
+  return { src: "OpenStreetMap", list: j.map(p => {
+    const a = p.address || {}, x = p.extratags || {};
+    const city = a.city || a.town || a.village || a.municipality || "";
+    return { name: p.name || String(p.display_name || "").split(",")[0], address: [a.road && (a.road + (a.house_number ? " " + a.house_number : "")), city].filter(Boolean).join(", "),
+      city, url: x.website || x["contact:website"] || x.url || "" };
+  }).filter(p => p.name) };
+}
+let acFound = [];
+$("acSearchForm").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("acQuery").value.trim(); if (q.length < 2) return;
+  $("acResults").innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`; $("acSource").textContent = "";
+  try {
+    const res = await searchPlaces(q); acFound = res.list;
+    $("acSource").textContent = t("cl.src", { src: res.src });
+    $("acResults").innerHTML = acFound.length ? acFound.map((p, k) => `<div class="sres"><span><b>${esc(p.name)}</b><small>${esc(p.address)}</small></span><button type="button" class="primary" data-k="${k}">${esc(t("cl.pick"))}</button></div>`).join("")
+      : `<p class="hint">${esc(t("cl.noneFound"))}</p>`;
+    $("acResults").querySelectorAll("button[data-k]").forEach(b => b.onclick = () => {
+      const p = acFound[+b.dataset.k];
+      $("acName").value = p.name.slice(0, 60); $("acCity").value = (p.city || "").slice(0, 40);
+      $("acUrl").value = /^https?:\/\//.test(p.url) ? p.url.replace(/^http:/, "https:").slice(0, 300) : "";
+      $("addClubForm").hidden = false; $("acResults").innerHTML = ""; $("acSource").textContent = "";
+      $("acName").focus();
+    });
+  } catch (err) { $("acResults").innerHTML = `<p class="hint">${esc(t("cl.searchFail"))}</p>`; }
+  $("addClubForm").hidden = false;
+};
 $("addClubForm").onsubmit = async e => {
   e.preventDefault();
   const name = $("acName").value.trim(), city = $("acCity").value.trim(), url = $("acUrl").value.trim();
-  if (!name || !/^https:\/\/[^\s]+\.[^\s]+$/.test(url)) { $("acMsg").textContent = t("cl.invalid"); return; }
+  if (!name) { $("acMsg").textContent = t("cl.invalidName"); return; }
+  let link = url.replace(/^http:/, "https:");
+  if (link && !/^https:\/\/[^\s]+\.[^\s]+$/.test(link)) { $("acMsg").textContent = t("cl.invalid"); return; }
+  if (!link) link = "https://www.google.com/search?q=" + encodeURIComponent(name + " " + city + " padel baan reserveren");
   if (!cloud.user) return;
   try {
-    await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: url.slice(0, 300), by: cloud.user.uid, at: Date.now() });
-    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").closest("details").open = false;
+    await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
+    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
     $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
   } catch (err) { $("acMsg").textContent = t("cloud.saveFail", { msg: err.message }); }
 };

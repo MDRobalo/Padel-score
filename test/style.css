@@ -470,3 +470,21 @@ body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #
 .opencard .owhen{color:var(--fg)}
 .opencard small{color:var(--muted)}
 .opencard .pdel{width:34px;height:34px;padding:0;border-radius:50%;font-size:1.2rem}
+
+/* Melding met sluitknop */
+.notice:not([hidden]){display:flex;align-items:flex-start;gap:10px}
+.notice #noticeText{flex:1}
+.nclose{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-size:1.1rem;line-height:1;background:transparent;border:1px solid currentColor;color:inherit;opacity:.7}
+/* Instellingen */
+.setsec{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-top:12px}
+.setsec h3{margin:0;font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;color:var(--court)}
+.setsec .check{margin:0}
+.setlink{display:flex;justify-content:space-between;align-items:center;padding:12px 2px 2px;border-top:1px solid var(--line);color:var(--court);font-weight:600;text-decoration:none}
+/* Club zoeken bij toevoegen */
+.acsearch{display:flex;gap:8px;margin-top:10px}
+.acsearch input{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:1rem}
+.acsearch button{padding:12px 14px;border-radius:12px;font-weight:600}
+#acResults .sres span{display:flex;flex-direction:column;min-width:0}
+#acResults small{color:var(--muted);font-size:.82rem}
+.acsrc{margin:4px 0 0;font-size:.8rem}
+.setsec .check{display:flex;align-items:flex-start;gap:12px}.setsec .check input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--court)}

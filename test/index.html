@@ -28,7 +28,7 @@
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js">
 <link rel="preload" as="script" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=202612170949">
+<link rel="stylesheet" href="style.css?v=202612170926">
 </head>
 <body>
 <div class="wrap">
@@ -53,6 +53,7 @@
       <a href="#statistieken" data-view="statistieken"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="menu.stats">Statistieken</b><small data-i18n="menu.statsSub">Grafiek, beste partner, winstreeks</small></span></a>
       <a href="#clubs" data-view="clubs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="nav.clubs">Padelclubs</b><small data-i18n="nav.clubsSub">Club zoeken en baan boeken</small></span></a>
       <a href="#vrienden" data-view="vrienden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 11a3 3 0 1 0 0-6M22 21a6 6 0 0 0-4-5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="nav.friends">Vrienden</b><small data-i18n="nav.friendsSub">Spelers zoeken en volgen</small></span></a>
+      <a href="#instellingen" data-view="instellingen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b data-i18n="menu.settings">Instellingen</b><small data-i18n="menu.settingsSub">Privacy en je gegevens</small></span></a>
     </nav>
     <div class="thisgame" id="thisGame" hidden>
       <p class="eyebrow" data-i18n="menu.thisGame">Dit spel</p>
@@ -65,7 +66,7 @@
     </div>
   </section>
 
-  <p class="notice" id="notice" hidden></p>
+  <div class="notice" id="notice" hidden role="status"><span id="noticeText"></span><button type="button" class="nclose" id="noticeClose" data-i18n-aria="nt.close" aria-label="Melding sluiten">×</button></div>
 
   <!-- Start / profiel -->
   <section class="view" id="viewStart" hidden aria-labelledby="startTitle">
@@ -80,7 +81,6 @@
       <div class="mates" id="matesBox">
         <h3 data-i18n="mates.title">Medespelers</h3>
         <div class="matelist" id="mateList"></div>
-        <label class="check"><input type="checkbox" id="profVisible"><span data-i18n="prof.visible">Mijn profiel is zichtbaar voor medespelers</span></label>
       </div>
     </div>
     <div class="profile" id="profileOut" hidden>
@@ -99,7 +99,7 @@
       <button type="button" class="primary" id="installBtn" hidden data-i18n="inst.btn">Installeren</button>
     </div>
     <div class="planned" id="myPlanned" hidden><h4 data-i18n="bk.mine">Mijn planning</h4><ul></ul></div>
-    <p class="legal"><a href="../handleiding.html" data-i18n="start.manualShort">Handleiding</a> · <a href="privacy.html" data-i18n="start.privacy">Privacyverklaring</a></p>
+    <p class="legal"><a href="../handleiding.html" data-i18n="start.manualShort">Handleiding</a></p>
   </section>
 
   <!-- Padelclubs: zoeken en baan boeken (alleen ingelogd) -->
@@ -113,15 +113,34 @@
     <a class="clubmore" id="clubGoogle" target="_blank" rel="noopener" hidden></a>
     <details class="addclub">
       <summary data-i18n="cl.add">Club staat er niet bij? Voeg hem toe</summary>
-      <form id="addClubForm" novalidate>
+      <form class="acsearch" id="acSearchForm" novalidate>
+        <label class="sr-only" for="acQuery" data-i18n="cl.findLbl">Club zoeken</label>
+        <input type="search" id="acQuery" data-i18n-ph="cl.findPh" placeholder="Naam van de club en plaats, bijv. Padel Dome Capelle"><button type="submit" data-i18n="ct.find">Zoek</button>
+      </form>
+      <div class="sresults" id="acResults" aria-live="polite"></div>
+      <p class="hint acsrc" id="acSource"></p>
+      <form id="addClubForm" novalidate hidden>
         <div class="field"><label for="acName" data-i18n="cl.name">Naam van de club</label><input id="acName" maxlength="60" required></div>
         <div class="field"><label for="acCity" data-i18n="cl.city">Plaats</label><input id="acCity" maxlength="40"></div>
-        <div class="field"><label for="acUrl" data-i18n="cl.url">Link naar de boekingspagina</label><input id="acUrl" type="url" inputmode="url" placeholder="https://" maxlength="300" required></div>
-        <p class="hint" data-i18n="cl.addHint">Bijvoorbeeld de pagina van de club op Meet &amp; Play, Playtomic of de eigen site. Andere spelers zien de club ook.</p>
+        <div class="field"><label for="acUrl" data-i18n="cl.urlOpt">Website of boekingspagina (gevonden of zelf aanpassen)</label><input id="acUrl" type="url" inputmode="url" placeholder="https://" maxlength="300"></div>
+        <p class="hint" data-i18n="cl.addHint2">Andere spelers zien de club ook. Zonder link opent Boeken een zoekopdracht naar de club.</p>
         <p class="hint warnmsg" id="acMsg" role="status"></p>
         <button type="submit" class="primary" data-i18n="cl.addBtn">Club toevoegen</button>
       </form>
     </details>
+  </section>
+
+  <!-- Instellingen (alleen ingelogd) -->
+  <section class="view" id="viewSettings" hidden aria-labelledby="setTitle">
+    <a class="back" href="#start" data-i18n="pl.back">← Terug</a>
+    <h2 class="vtitle" id="setTitle" data-i18n="menu.settings">Instellingen</h2>
+    <div class="setsec">
+      <h3 data-i18n="set.privacy">Privacy</h3>
+      <label class="check"><input type="checkbox" id="profVisible"><span data-i18n="prof.visible">Mijn profiel is zichtbaar voor medespelers</span></label>
+      <label class="check"><input type="checkbox" id="findable"><span data-i18n="fol.findable">Vindbaar voor andere spelers (zoeken, volgen en je profiel bekijken)</span></label>
+      <div class="field" id="searchNameRow" hidden><label for="searchName" data-i18n="fol.nameLbl">Zoeknaam</label><input id="searchName" maxlength="40" autocomplete="nickname"></div>
+      <a class="setlink" href="privacy.html"><span data-i18n="start.privacy">Privacyverklaring</span><b aria-hidden="true">›</b></a>
+    </div>
   </section>
 
   <!-- Statistieken (alleen ingelogd) -->
@@ -146,8 +165,7 @@
     <button type="button" class="playbtn" id="contactsBtn" hidden data-i18n="ct.pick">Kies uit mijn contacten</button>
     <form class="emailfind" id="emailFind" novalidate><label class="sr-only" for="emailInput" data-i18n="ct.emailLbl">E-mailadres</label><input type="email" id="emailInput" autocomplete="off" inputmode="email" data-i18n-ph="ct.emailPh" placeholder="Of zoek op e-mailadres"><button type="submit" data-i18n="ct.find">Zoek</button></form>
     <div class="sresults" id="contactResults" aria-live="polite"></div>
-    <label class="check"><input type="checkbox" id="findable"><span data-i18n="fol.findable">Vindbaar voor andere spelers (zoeken, volgen en je profiel bekijken)</span></label>
-    <div class="field" id="searchNameRow" hidden><label for="searchName" data-i18n="fol.nameLbl">Zoeknaam</label><input id="searchName" maxlength="40" autocomplete="nickname"></div>
+    <p class="hint"><span data-i18n="fol.setHint">Zelf vindbaar worden? Dat zet je aan bij</span> <a href="#instellingen" data-i18n="set.privacyLink">Instellingen › Privacy</a>.</p>
   </section>
 
   <!-- Profiel van een medespeler -->
@@ -311,8 +329,8 @@
     <p class="hint" id="transferMsg" role="status"></p>
   </details>
 </div>
-<script src="firebase-config.js?v=202612170949"></script>
-<script src="i18n.js?v=202612170949"></script>
-<script src="app.js?v=202612170949"></script>
+<script src="firebase-config.js?v=202612170926"></script>
+<script src="i18n.js?v=202612170926"></script>
+<script src="app.js?v=202612170926"></script>
 </body>
 </html>
