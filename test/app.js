@@ -211,7 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
-  { id: "2026-12-18a", items: ["wn.inv1"] },
+  { id: "2026-12-18b", items: ["wn.inv2"] },
   { id: "2026-12-17n", items: ["wn.n1", "wn.n2", "wn.n3", "wn.n4"] },
   { id: "2026-12-17m", items: ["wn.m1", "wn.m2", "wn.m3", "wn.m4"] },
   { id: "2026-12-17j", items: ["wn.j1"] },
@@ -767,7 +767,7 @@ $("delAcct").onclick = async () => {
 };
 
 // elk zoekveld krijgt een × om de tekst te wissen
-["clubSearch", "acQuery", "playerSearch", "emailInput"].forEach(id => {
+["clubSearch", "acQuery", "playerSearch"].forEach(id => {
   const inp = $(id); if (!inp) return;
   const wrap = document.createElement("span"); wrap.className = "clrwrap" + (inp.classList.contains("psearch") ? " full" : "");
   inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
@@ -775,7 +775,7 @@ $("delAcct").onclick = async () => {
   x.setAttribute("aria-label", t("clr.label")); wrap.appendChild(x);
   const sync = () => { x.hidden = !inp.value; };
   inp.addEventListener("input", sync); inp.addEventListener("change", sync);
-  x.onclick = () => { inp.value = ""; sync(); inp.dispatchEvent(new Event("input", { bubbles: true })); if (id === "emailInput") $("contactResults").innerHTML = ""; if (id === "acQuery") { $("acResults").innerHTML = ""; $("acSource").textContent = ""; } inp.focus(); };
+  x.onclick = () => { inp.value = ""; sync(); inp.dispatchEvent(new Event("input", { bubbles: true })); if (id === "acQuery") { $("acResults").innerHTML = ""; $("acSource").textContent = ""; } inp.focus(); };
 });
 
 // elke melding krijgt een × om hem weg te klikken
@@ -1287,32 +1287,14 @@ async function syncEmailLookup(on, name) {
     if (on) await emailRef(h).set({ uid: u.uid, name: String(name || "").slice(0, 40) }); else await emailRef(h).delete();
   } catch (e) {}
 }
-// Uitnodiging voor iemand die nog niet in de app zit (zijn e-mailadres is niet gevonden).
-// De mail gaat via de mail-app van de gebruiker zelf (mailto); de app verstuurt en bewaart niets.
-function inviteMailto(to) {
-  const name = (cloud.user && (cloud.user.displayName || (cloud.user.email || "").split("@")[0])) || t("inv.someone");
-  const link = location.origin + location.pathname;
-  return "mailto:" + encodeURIComponent(to) + "?subject=" + encodeURIComponent(t("inv.subject", { name }))
-    + "&body=" + encodeURIComponent(t("inv.body", { name, link }));
+// Vrienden uitnodigen: een bericht met een link naar de startpagina van de app (daar kun je inloggen of uitproberen)
+function inviteText() {
+  const name = (cloud.user && (cloud.user.displayName || "").split(" ")[0]) || "";
+  return t("sh.msg", { name, link: location.origin + location.pathname + "#start" });
 }
-async function findByEmails(emails, label) {
-  const box = $("contactResults"), seen = new Set(), rows = [];
-  const list = [...new Set(emails.map(e => String(e || "").trim().toLowerCase()).filter(e => /.+@.+\..+/.test(e)))].slice(0, 200);
-  box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
-  for (const e of list) {
-    try {
-      const d = await emailRef(await mailKey(e)).get();
-      if (d.exists && d.data().uid !== cloud.user.uid && !seen.has(d.data().uid)) { seen.add(d.data().uid); rows.push({ uid: d.data().uid, name: d.data().name || e }); }
-    } catch (err) {}
-  }
-  box.innerHTML = rows.length ? `<p class="hint">${esc(list.length === 1 ? t("ct.foundOne") : t("ct.found", { n: rows.length, of: list.length }))}</p>` + rows.map(r => {
-    const on = cloud.follows.some(f => f.uid === r.uid);
-    return `<div class="sres"><a href="#speler-${esc(r.uid)}">${esc(r.name)}</a><button type="button" class="${on ? "" : "primary"}" data-uid="${esc(r.uid)}" data-name="${esc(r.name)}">${esc(t(on ? "fol.following" : "fol.follow"))}</button></div>`;
-  }).join("") : `<p class="hint">${esc(t(label || "ct.none", { n: list.length }))}</p>`
-    + (list.length === 1 ? `<p class="hint">${esc(t("inv.lead"))}</p><a class="invbtn" href="${esc(inviteMailto(list[0]))}">${esc(t("inv.btn"))}</a>` : "");
-  box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = async () => { await toggleFollow(b.dataset.uid, b.dataset.name); b.textContent = t(cloud.follows.some(f => f.uid === b.dataset.uid) ? "fol.following" : "fol.follow"); b.className = cloud.follows.some(f => f.uid === b.dataset.uid) ? "" : "primary"; });
-}
-$("emailFind").onsubmit = e => { e.preventDefault(); const v = $("emailInput").value.trim(); if (v) findByEmails([v], "ct.noneOne"); };
+$("shareWa").onclick = e => { e.currentTarget.href = "https://wa.me/?text=" + encodeURIComponent(inviteText()); };
+$("shareOther").hidden = !navigator.share;
+$("shareOther").onclick = () => { navigator.share({ text: inviteText() }).catch(() => {}); };
 
 let searchTimer = null, lastQ = "";
 async function runSearch(again) {
