@@ -9,5 +9,7 @@ window.PADEL_FIREBASE = {
   messagingSenderId: "948075801806",
   appId: "1:948075801806:web:b40a0ec9376b90cd5ff49f",
   // Voor snel inloggen via Google's eigen venster (niet geheim)
+  // Google Places (club zoeken): sleutel werkt alleen vanaf mdrobalo.github.io en alleen voor de Places API
+  googlePlacesKey: "AIzaSyCejbtzNL7WYvnNb8bC0wIeOnmog-pPhv0",
   googleClientId: "948075801806-j7n06cdu2lnn0pjftpiju2hl4h2gjgf0.apps.googleusercontent.com"
 };

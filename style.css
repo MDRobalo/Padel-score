@@ -305,3 +305,249 @@ a.plink{color:inherit;text-decoration:underline;text-decoration-color:var(--line
 .manual{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--court);font-weight:600;text-decoration:none}
 .manual::before{content:"?";display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--court);color:#fff;font-family:var(--display);font-weight:800;flex:none}
 .manual::after{content:"›";margin-left:auto;font-size:1.3rem;line-height:1}
+
+/* Telling kiezen, sets, wisselvoorstel */
+.scoremode{margin-bottom:0}
+#viewRank .seg,.scoremode{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.setsline{margin:0;text-align:center;font-family:var(--display);font-weight:600;letter-spacing:.03em;color:var(--court)}
+.ctrl.one{grid-template-columns:1fr}
+.msets{font-size:.85rem;color:var(--muted);margin-top:4px}
+.rot{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border:1px dashed var(--court);border-radius:12px;font-size:.92rem}
+.rot button{margin-left:auto;padding:8px 12px;font-weight:600}
+.playbtn{width:100%;padding:12px;font-weight:700;border-radius:12px;border:2px solid var(--court);background:transparent;color:var(--court)}
+/* Spelmodus */
+body.noscroll{overflow:hidden}
+.playmode{position:fixed;inset:0;z-index:50;display:grid;grid-template-rows:1fr 1fr auto;background:#0f1c1a}
+@media (orientation:landscape){.playmode{grid-template-columns:1fr 1fr;grid-template-rows:1fr auto}.pm-bar{grid-column:1 / -1}}
+.pm-side{border:0;border-radius:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;padding:16px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.pm-side.a{background:#1f6f63}.pm-side.b{background:#2f4f7f}
+.pm-side:active{filter:brightness(1.15)}
+.pm-name{font-family:var(--display);font-weight:800;font-size:clamp(1.3rem,5vw,2.2rem);text-transform:uppercase;text-align:center}
+.pm-score{font-family:var(--display);font-weight:800;font-size:clamp(5rem,26vmin,14rem);line-height:1;color:var(--ball);font-variant-numeric:tabular-nums}
+.pm-sub{font-size:1rem;opacity:.85}
+.pm-bar{display:flex;align-items:center;gap:10px;padding:10px max(12px,env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom));background:#0f1c1a;color:#e6f0ee}
+.pm-bar button{padding:14px 18px;font-weight:700;border-radius:12px}
+#pmSets{flex:1;text-align:center;font-family:var(--display);font-size:1.1rem;letter-spacing:.03em}
+.pm-bar button{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35);color:#fff}
+.pm-bar button:disabled{opacity:.4}
+.scoremode label:has(input:disabled){cursor:default}
+.scoremode label:has(input:disabled:not(:checked)){opacity:.45}
+
+/* Installeren als app */
+.install{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;background:color-mix(in srgb,var(--court) 10%,var(--surface));border:1px solid var(--line);font-size:.95rem}
+.install button{padding:12px;font-weight:700;border-radius:12px}
+
+/* Statistieken: lijngrafiek (één reeks, 2px lijn, vlak op ~10%, eindpunt met ring) */
+.statsbox h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 8px;color:var(--court)}
+.tchart{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:8px 6px 2px}
+.tchart svg{display:block;width:100%;height:auto;overflow:visible}
+.tc-grid{stroke:var(--line);stroke-width:1}
+.tc-ax{fill:var(--muted);font-size:10px;font-family:var(--body)}
+.tc-line{fill:none;stroke:var(--court);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.tc-area{fill:var(--court);opacity:.1}
+.tc-dot{fill:var(--court);stroke:var(--surface);stroke-width:2}
+.tc-end{fill:var(--fg);font-size:12px;font-weight:600;font-family:var(--body)}
+.tc-cross{stroke:var(--muted);stroke-width:1}
+.tc-hit{fill:transparent;cursor:crosshair}
+.tc-tip{position:absolute;top:6px;padding:4px 8px;border-radius:8px;background:var(--fg);color:var(--bg);font-size:.8rem;white-space:nowrap;pointer-events:none}
+.stl{margin-top:8px}
+.sth{margin:10px 0 0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mshare{margin-top:8px;padding:6px 12px;font-size:.85rem;font-weight:600;border-radius:10px}
+.legal{margin:0;text-align:center;font-size:.85rem}.legal a{color:var(--muted)}
+
+/* Baan boeken */
+.bookbox h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:4px 0 8px;color:var(--court)}
+.clubs{display:flex;flex-direction:column;gap:8px}
+.club{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:inherit;text-decoration:none;font-weight:600}
+.club small{display:block;font-weight:400;color:var(--muted);font-size:.82rem}
+.club b{color:var(--court);font-size:1.1rem}
+a.playbtn{display:block;text-align:center;text-decoration:none;box-sizing:border-box}
+.clubfield{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.clubfield select{padding:10px;border-radius:10px}
+/* Spelers zoeken en volgen */
+.psearch{width:100%;box-sizing:border-box;margin-top:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:1rem}
+.sresults{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.sres{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.sres a{color:inherit;font-weight:600;text-decoration:none}
+.sres button{padding:8px 14px;border-radius:10px;font-weight:600}
+#plFollow{margin:6px 0 4px;padding:10px 18px;border-radius:12px;font-weight:700}
+#searchNameRow{margin-top:8px}
+
+/* Geplande sessies na het boeken van een baan */
+.planned{border:1px solid var(--court);border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--court) 8%,var(--surface))}
+.planned h4{margin:0 0 6px;font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:.9rem;color:var(--court)}
+.planned ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.planned li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.planned small{display:block;color:var(--muted);font-size:.85rem}
+.planned .pdel{width:34px;height:34px;padding:0;border-radius:50%;font-size:1.2rem;line-height:1}
+/* Vraag na terugkomst van de boekingssite */
+.sheet{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45);padding:12px}
+.sheet[hidden]{display:none}
+.sheet-card{width:100%;max-width:520px;background:var(--bg);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.sheet-card h3{margin:0;font-family:var(--display);font-size:1.4rem;text-transform:uppercase}
+.sheet-card .field{display:flex;flex-direction:column;gap:4px;flex:1}
+.sheet-card input,.sheet-card select{padding:10px;border-radius:10px;font-size:1rem}
+.bkrow{display:flex;gap:10px}
+.sheet-btns{display:flex;gap:10px}.sheet-btns button{flex:1;padding:12px;border-radius:12px;font-weight:700}
+
+/* Tegels naar Padelclubs en Vrienden */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.tile{display:flex;flex-direction:column;gap:2px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--court);text-decoration:none}
+.tile b{font-family:var(--display);font-size:1.25rem;text-transform:uppercase;letter-spacing:.03em}
+.tile small{color:var(--muted);font-size:.85rem}
+/* Padelclubs-pagina */
+#viewClubs .clubs{margin-top:10px}
+.clubrow{display:flex;gap:6px;align-items:stretch}.clubrow .club{flex:1}
+.clubrow .pdel{width:40px;border-radius:12px;font-size:1.2rem}
+.club b{font-size:.95rem;white-space:nowrap}
+.clubmore{display:block;margin:10px 2px;color:var(--court);font-weight:600}
+.addclub{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--surface)}
+.addclub summary{cursor:pointer;font-weight:600;color:var(--court)}
+.addclub form{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.addclub .field{display:flex;flex-direction:column;gap:4px}
+.addclub input{padding:10px;border-radius:10px;font-size:1rem}
+.addclub button{padding:12px;border-radius:12px;font-weight:700}
+
+/* Uitgeklapt menu: duidelijke lijst met pictogram, titel en korte uitleg */
+.menulinks{display:flex;flex-direction:column;gap:6px}
+.menulinks a{justify-content:flex-start;gap:14px;padding:12px 14px;text-align:left}
+.menulinks a[hidden]{display:none}
+.menulinks svg{width:24px;height:24px;flex:none;color:var(--court)}
+.menulinks a span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.menulinks a b{font-size:1.02rem}
+.menulinks a small{font-weight:400;color:var(--muted);font-size:.84rem}
+.menulinks a[aria-current="page"]{background:var(--court);border-color:var(--court);color:#fff}
+.menulinks a[aria-current="page"] svg,.menulinks a[aria-current="page"] small{color:#fff}
+.thisgame{border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:10px}
+.thisgame .eyebrow{margin:0;font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+#gameTools{display:flex;flex-direction:column;gap:8px}
+#gameTools>button{width:100%;padding:12px;border-radius:12px;font-weight:600}
+/* Zoeken via contacten */
+.emailfind{display:flex;gap:8px;margin-top:8px}
+.emailfind input{flex:1;min-width:0;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--fg);font-size:1rem}
+.emailfind button{padding:12px 16px;border-radius:12px;font-weight:600}
+#viewFriends h3{font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;margin:18px 0 6px;color:var(--court)}
+#loginAlt{width:100%;padding:12px;border-radius:12px;font-weight:600;margin-top:8px}
+.lockd{font-size:.8rem;color:var(--muted);white-space:nowrap;align-self:center}
+
+/* Inplannen: datum op eigen regel, tijd en padelduur naast elkaar, alles binnen het venster */
+.sheet{overflow-y:auto}
+.sheet-card{box-sizing:border-box;max-height:calc(100dvh - 24px);overflow-y:auto}
+.sheet-card .field{min-width:0}
+.sheet-card input,.sheet-card select{width:100%;box-sizing:border-box;min-width:0}
+.bkrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.planhint{margin:0 0 6px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--court) 10%,var(--surface));color:var(--fg)}
+/* Wat is er nieuw */
+.wnlist{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;line-height:1.4}
+
+/* Naam van het open spel boven de tabbladen */
+.gamehead{display:flex;flex-direction:column;gap:2px;margin:2px 0 -2px}
+.gamehead .eyebrow{font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.gamehead h2{margin:0;font-family:var(--display);font-weight:800;font-size:1.6rem;line-height:1.05;text-transform:uppercase;letter-spacing:.02em;color:var(--court);overflow-wrap:anywhere}
+.sheet-card input,.sheet-card select{height:46px;font-size:1rem}
+
+/* Mijn spellen: knoppen per spel en de bewerk-kaart */
+.gacts{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px}
+.gacts button{padding:8px 12px;border-radius:10px;font-size:.88rem;font-weight:600}
+.gedit{margin-top:14px;padding:14px;border:1px solid var(--court);border-radius:14px;background:var(--surface);display:flex;flex-direction:column;gap:10px}
+.gedit-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gedit-head h3{margin:0;font-family:var(--display);text-transform:uppercase;font-size:1.2rem;color:var(--court)}
+.gedit .pdel{width:36px;height:36px;padding:0;border-radius:50%;font-size:1.2rem}
+/* Snelkoppeling: baan boeken na het aanmaken van een spel */
+.booktip{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--court);border-radius:14px;background:color-mix(in srgb,var(--court) 8%,var(--surface))}
+.booktip small{display:block;color:var(--muted);font-size:.86rem;margin-top:2px}
+.booktip-btns{display:flex;gap:8px}.booktip-btns button{flex:1;padding:10px;border-radius:12px;font-weight:700}
+
+/* Menu open: alleen de menu-items, de pagina zelf verdwijnt */
+body.menu-open .view,body.menu-open #board,body.menu-open #tabs,body.menu-open #gameHead,body.menu-open #unsavedBox,body.menu-open #notice,body.menu-open #transfer{display:none!important}
+/* Openstaande (ingeplande) sessies boven de sessielijst */
+.openlist ul{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:10px}
+.opencard{display:flex;flex-direction:column;gap:4px;padding:14px;border:2px dashed var(--court);border-radius:16px;background:color-mix(in srgb,var(--court) 6%,var(--surface))}
+.opencard .ohead{display:flex;justify-content:space-between;align-items:center}
+.opencard .obadge{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:999px;background:var(--court);color:#fff}
+.opencard b{font-family:var(--display);font-size:1.3rem;text-transform:uppercase}
+.opencard .owhen{color:var(--fg)}
+.opencard small{color:var(--muted)}
+.opencard .pdel{width:34px;height:34px;padding:0;border-radius:50%;font-size:1.2rem}
+
+/* Melding met sluitknop */
+.notice:not([hidden]){display:flex;align-items:flex-start;gap:10px}
+.notice #noticeText{flex:1}
+.nclose{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-size:1.1rem;line-height:1;background:transparent;border:1px solid currentColor;color:inherit;opacity:.7}
+/* Instellingen */
+.setsec{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface);margin-top:12px}
+.setsec h3{margin:0;font-family:var(--display);text-transform:uppercase;letter-spacing:.04em;font-size:1rem;color:var(--court)}
+.setsec .check{margin:0}
+.setlink{display:flex;justify-content:space-between;align-items:center;padding:12px 2px 2px;border-top:1px solid var(--line);color:var(--court);font-weight:600;text-decoration:none}
+/* Club zoeken bij toevoegen */
+.acsearch{display:flex;gap:8px;margin-top:10px}
+.acsearch input{flex:1;min-width:0;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:1rem}
+.acsearch button{padding:12px 14px;border-radius:12px;font-weight:600}
+#acResults .sres span{display:flex;flex-direction:column;min-width:0}
+#acResults small{color:var(--muted);font-size:.82rem}
+.acsrc{margin:4px 0 0;font-size:.8rem}
+.setsec .check{display:flex;align-items:flex-start;gap:12px}.setsec .check input{width:22px;height:22px;flex:none;margin:1px 0 0;accent-color:var(--court)}
+.manualbtn{display:flex;align-items:center;justify-content:center;text-decoration:none;background:transparent;border:2px solid var(--court);color:var(--court)}
+.hasclose{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.mclose{flex:none;width:28px;height:28px;padding:0;border-radius:50%;border:1px solid currentColor;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;opacity:.75}.mclose:hover{opacity:1}
+.gamehead .back{display:block;margin:0 0 6px}
+.saveclub{margin-top:10px}.saveclub select,.eclub select{width:100%;margin-top:4px}
+.eclub{display:block;margin:8px 0;font-size:.9rem}
+.gask{position:relative;padding-right:40px}.gask .gx{position:absolute;top:8px;right:8px}
+.saveclub label{display:block;font-weight:600;font-size:.95rem}.saveclub select,.eclub select{font:inherit;font-size:1rem;padding:10px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);width:100%;min-width:0;box-sizing:border-box}.saveclub small{display:block;margin-top:4px}
+.sdup{font-size:.85rem;color:var(--muted);font-weight:600;white-space:nowrap}
+.gform label.check.full{flex-direction:row;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font-size:1rem;color:var(--fg)}.gform label.check.full input{width:22px;height:22px;flex:none;margin:0;accent-color:var(--court)}
+.atiles{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:14px 0}
+@media(min-width:620px){.atiles{grid-template-columns:repeat(4,1fr)}}
+.atile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.atile b{display:block;font-size:1.8rem;line-height:1.1;color:var(--fg)}.atile span{font-size:.85rem;color:var(--muted)}
+.achart{width:100%;height:auto;display:block}.achart text{font-size:11px;fill:var(--muted)}
+.achart .agrid{stroke:var(--line);stroke-width:1}.achart path{fill:var(--court)}.achart .abar:hover path{opacity:.8}
+.atable{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.atable table{border-collapse:collapse;width:100%;min-width:560px;font-size:.9rem}
+.atable th{text-align:left;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.atable td{padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}.atable .num{text-align:right;font-variant-numeric:tabular-nums}
+.atable small{color:var(--muted)}
+.achart text{font-size:9px}
+.alist{list-style:none;margin:0;padding:0}
+.alist li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:3px}
+.alist li:last-child{border-bottom:0}
+.auser{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.auser small,.alist li>small{color:var(--muted);font-weight:400;font-size:.85rem}
+.acount{font-size:.9rem;color:var(--muted);white-space:nowrap}.acount b{color:var(--fg);font-variant-numeric:tabular-nums}
+.adminreload{margin-top:12px;width:100%;padding:12px;border-radius:12px;border:2px solid var(--court);background:transparent;color:var(--court);font:600 1rem var(--body);cursor:pointer}
+/* zoekvelden met wisknop */
+.clrwrap{position:relative;display:inline-flex;align-items:center;flex:1;min-width:0}
+.clrwrap.full{display:flex;width:100%}
+.clrwrap input{width:100%;padding-right:44px!important;box-sizing:border-box}
+.clrwrap .clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:32px;height:32px;border-radius:50%;border:0;background:var(--line);color:var(--fg);font-size:20px;line-height:1;padding:0;cursor:pointer}
+.clrwrap .clr[hidden]{display:none}
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+/* boekingsvenster: gelijke velden met pictogram (ook op iPhone) */
+.sheet-card{position:relative}
+.sheetx{position:absolute;top:12px;right:12px;width:34px;height:34px;font-size:22px}
+.sheet-card h3{padding-right:44px}
+.iwrap{position:relative;display:block}
+.iwrap input,.iwrap select{-webkit-appearance:none;appearance:none;display:block;width:100%;height:48px;box-sizing:border-box;padding:0 44px 0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:inherit;font-size:1rem;line-height:46px;text-align:left}
+.iwrap input::-webkit-date-and-time-value{text-align:left;margin:0}
+.iwrap input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;opacity:0;cursor:pointer}
+.iwrap .ficon{position:absolute;right:12px;top:50%;transform:translateY(-50%);width:20px;height:20px;color:var(--muted);pointer-events:none}
+/* prullenbak bij clubs */
+.clubrow{display:flex;align-items:stretch;gap:8px}
+.clubrow .club{flex:1;min-width:0}
+.cdel{flex:none;width:46px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.cdel svg{width:20px;height:20px}.cdel:hover{color:#b3261e;border-color:#b3261e}
+.cask{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:-2px 0 10px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);font-size:.92rem}
+.cask[hidden]{display:none}
+.linkbtn{background:none;border:0;color:var(--court);font:600 .95rem var(--body);text-decoration:underline;padding:8px 0;cursor:pointer}
+.cask .gbtns{display:flex;gap:8px;margin-left:auto}.cask .gbtns button{padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-weight:600;cursor:pointer}.cask .danger{background:#c0392b!important;border-color:#c0392b!important;color:#fff!important}
+/* Zoeknaam in Instellingen: zelfde lettertype en vorm als de andere velden */
+.setsec .field{display:flex;flex-direction:column;gap:6px}
+.setsec .field label{font-size:.92rem;font-weight:600;color:var(--fg)}
+.setsec .field input{font:inherit;font-size:1rem;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;min-width:0}
+.psearch,.emailfind input,.acsearch input,.addclub input{font:inherit;font-size:1rem}
+.invbtn{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px;padding:12px 16px;border-radius:12px;background:var(--court);color:#fff;font-weight:700;text-decoration:none}.invbtn:hover{filter:brightness(1.08)}
+.wabtn{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;padding:13px 16px;border-radius:12px;background:#25D366;color:#073b1d;font-weight:800;text-decoration:none}
+.wabtn svg{width:22px;height:22px}.wabtn:hover{filter:brightness(1.05)}
+#shareOther{display:block;margin:4px auto 0}
+.asub{margin:12px 0 4px;font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}

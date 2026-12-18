@@ -88,6 +88,7 @@ function normalize(g) {
   g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
   g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
   g.live.locked = false; // vastzetten van de stand bestaat niet meer
+  padelState(g.live);
   g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
   g.sessions.forEach(s => { if (!s.id) s.id = rid(10); if (!twoOk(s.duos)) s.duos = clone(g.teams.slice(0, 2)); });
   g.adjust = g.adjust || {}; g.adjust.players = g.adjust.players || {};
@@ -101,7 +102,183 @@ const sname = (g, s, i) => duoName(g, s.duos[i]);
 const playing = g => g.live.duos.flatMap(d => d.members);
 const duoKey = d => [...d.members].sort().join("+");
 const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
-const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0));
+const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0))
+  && !(g.live.pts && (g.live.pts.a || g.live.pts.b));
+
+// ---------- Padeltelling (optioneel): punten, games en sets ----------
+// Velden zijn alleen aanvullingen (scoring, golden, live.pts/set/sets), zodat oudere versies van de app blijven werken.
+// De padeltelling (15-30-40, sets) is uitgezet: de app telt alleen games. De code blijft staan voor later.
+const padelMode = g => false;
+function padelState(L) {
+  const two = o => ({ a: Number((o || {}).a) || 0, b: Number((o || {}).b) || 0 });
+  L.pts = two(L.pts); L.set = two(L.set);
+  L.sets = Array.isArray(L.sets) ? L.sets.map(two) : [];
+}
+const isTiebreak = L => L.set.a === 6 && L.set.b === 6;
+function ptLabel(g, i) {
+  const L = g.live, k = i ? "b" : "a", o = i ? "a" : "b";
+  if (isTiebreak(L)) return String(L.pts[k]);
+  if (L.pts[k] === 4) return "AD";
+  return ["0", "15", "30", "40", "40"][Math.min(L.pts[k], 4)];
+}
+const setsWon = (L, i) => L.sets.filter(x => (i ? x.b > x.a : x.a > x.b)).length;
+const vibrate = () => { try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {} };
+// een game voor een duo telt ook voor beide spelers van dat duo
+function duoGame(x, i) {
+  x.live.teamScores[i]++;
+  x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
+}
+function duoPoint(x, i) {
+  const L = x.live; padelState(L);
+  const k = i ? "b" : "a", o = i ? "a" : "b";
+  const prev = JSON.parse(JSON.stringify({ pts: L.pts, set: L.set, sets: L.sets }));
+  let game = false;
+  if (isTiebreak(L)) { L.pts[k]++; game = L.pts[k] >= 7 && L.pts[k] - L.pts[o] >= 2; }
+  else if (x.golden !== false) { if (L.pts[k] >= 3) game = true; else L.pts[k]++; }
+  else {
+    const p = L.pts[k], q = L.pts[o];
+    if (p === 4 || (p === 3 && q < 3)) game = true;
+    else if (p === 3 && q === 3) L.pts[k] = 4;
+    else if (p === 3 && q === 4) L.pts[o] = 3;
+    else L.pts[k]++;
+  }
+  if (game) {
+    duoGame(x, i); L.pts = { a: 0, b: 0 }; L.set[k]++;
+    if ((L.set[k] >= 6 && L.set[k] - L.set[o] >= 2) || L.set[k] === 7) { L.sets.push({ ...L.set }); L.set = { a: 0, b: 0 }; }
+  }
+  L.history.push("pt" + JSON.stringify({ i, g: game ? 1 : 0, p: prev }));
+}
+// + voor een duo: in padeltelling een punt, anders een game
+function duoPlus(i) {
+  mutate(x => {
+    if (x.live.locked) return;
+    if (padelMode(x)) duoPoint(x, i); else { duoGame(x, i); x.live.history.push("team:" + i); }
+  });
+  vibrate();
+}
+function undoLast(x) {
+  if (x.live.locked) return;
+  const L = x.live, n = L.history.pop();
+  if (n && n.startsWith("pt{")) {
+    const h = JSON.parse(n.slice(2));
+    if (h.g) {
+      if (L.teamScores[h.i] > 0) L.teamScores[h.i]--;
+      L.duos[h.i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; });
+    }
+    L.pts = h.p.pts; L.set = h.p.set; L.sets = h.p.sets;
+  } else if (n && n.startsWith("team:")) {
+    const i = +n.slice(5);
+    if (L.teamScores[i] > 0) L.teamScores[i]--;
+    L.duos[i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; });
+  }
+  else if (n && L.scores[n] > 0) L.scores[n]--;
+}
+const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur && (cur.a || cur.b) ? [t("pd.now", { a: cur.a, b: cur.b })] : [])].join(" · ");
+
+// ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
+// Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
+const APP_VERSION = "2026-12-18";
+let errCount = 0;
+function reportError(msg, stack) {
+  try {
+    if (errCount >= 5 || !cloud.on || !cloud.user || !cloud.db) return;
+    errCount++;
+    cloud.db.collection("errors").add({
+      msg: String(msg || "").slice(0, 400), stack: String(stack || "").slice(0, 1500),
+      url: location.pathname + location.hash.replace(/#spel\/.*/, "#spel/…"), ua: navigator.userAgent.slice(0, 200),
+      v: APP_VERSION, at: Date.now(),
+    }).catch(() => {});
+  } catch (e) {}
+}
+window.addEventListener("error", e => reportError(e.message, e.error && e.error.stack));
+window.addEventListener("unhandledrejection", e => { const r = e.reason || {}; reportError(r.message || String(r), r.stack); });
+
+// ---------- Meldingen: iemand anders heeft een sessie opgeslagen ----------
+function notifyNew(old, fresh) {
+  if (!old || !fresh || !cloud.user) return;
+  const had = new Set((old.sessions || []).map(x => x.id));
+  (fresh.sessions || []).filter(x => x && x.id && !had.has(x.id) && x.by && x.by !== cloud.user.uid).slice(0, 1).forEach(x => {
+    const msg = t("nt.saved", { name: x.byName || t("nt.someone"), game: fresh.name || "" });
+    notice(msg);
+    try {
+      if (document.hidden && "Notification" in window && Notification.permission === "granted" && localStorage.getItem("padel-notify") === "1")
+        new Notification("Padel Games", { body: msg, icon: "icon-192.png", tag: "sessie-" + x.id });
+    } catch (e) {}
+  });
+}
+function renderNotify() {}
+
+// ---------- Eenmalig: wat is er nieuw ----------
+// Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
+// Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
+const BUILDS = [
+  { id: "main-2026-12-18", items: ["wn.main1", "wn.main2", "wn.main3", "wn.main4", "wn.main5", "wn.main6", "wn.main7", "wn.main8"] },
+]
+const WN_KEY = LKEY + "-build-gezien";
+function maybeWhatsNew() {
+  if (navigator.webdriver && !window.__showWhatsNew) return;
+  let last = ""; try { last = localStorage.getItem(WN_KEY) || (localStorage.getItem(LKEY + "-nieuw-2026-12") === "1" ? "2026-12-17" : ""); } catch (e) {}
+  const k = BUILDS.findIndex(b => b.id === last);
+  const fresh = (k === -1 ? BUILDS : BUILDS.slice(0, k)).flatMap(b => b.items).slice(0, 10);
+  if (!fresh.length) return;
+  $("wnList").innerHTML = fresh.map(x => `<li>${esc(t(x))}</li>`).join("");
+  $("whatsNew").hidden = false;
+}
+$("wnClose").onclick = () => { $("whatsNew").hidden = true; try { localStorage.setItem(WN_KEY, BUILDS[0].id); } catch (e) {} };
+setTimeout(maybeWhatsNew, 1200);
+
+// ---------- Installeren en offline ----------
+// Nieuwe versie online? Bij openen en bij terugkeren naar de app de pagina vers ophalen (zonder cache)
+// en herladen als de bestanden een nieuwer versienummer hebben. Je stand staat al bewaard, dus er gaat niets verloren.
+const MY_V = ((document.querySelector('script[src*="app.js"]') || {}).src || "").split("v=")[1] || "";
+async function checkUpdate() {
+  if (!MY_V || !/^https?:/.test(location.protocol) || !navigator.onLine) return;
+  try {
+    const html = await (await fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" })).text();
+    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (!v || v <= MY_V) return;
+    if (sessionStorage.getItem("padel-herladen") === v) return; // nooit blijven herladen
+    if (!$("newGame").hidden || document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return; // niet midden in een formulier
+    sessionStorage.setItem("padel-herladen", v); location.reload();
+  } catch (e) {}
+}
+if (document.readyState === "complete") setTimeout(checkUpdate, 1500); else window.addEventListener("load", () => setTimeout(checkUpdate, 1500));
+// GitHub Pages zet een nieuwe versie niet overal tegelijk klaar: zolang de app open staat elke 5 minuten opnieuw kijken
+setInterval(() => { if (document.visibilityState === "visible") checkUpdate(); }, 5 * 60e3);
+window.addEventListener("pageshow", e => { if (e.persisted) checkUpdate(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {}));
+}
+let installEvt = null;
+const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function renderInstall() {
+  const box = $("installBox"); if (!box) return;
+  if (standalone()) { box.hidden = true; return; }
+  if (installEvt) { box.hidden = false; $("installText").textContent = t("inst.text"); $("installBtn").hidden = false; }
+  else if (isIOS()) { box.hidden = false; $("installText").textContent = t("inst.ios"); $("installBtn").hidden = true; }
+  else box.hidden = true;
+}
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; renderInstall(); });
+window.addEventListener("appinstalled", () => { installEvt = null; renderInstall(); });
+$("installBtn").onclick = async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; renderInstall(); };
+window.addEventListener("offline", () => notice(t("net.offline")));
+window.addEventListener("online", () => notice(t("net.online")));
+
+// ---------- Scherm aan houden tijdens het spelen ----------
+let wakeLock = null;
+async function syncWake() {
+  const want = document.visibilityState === "visible" && !!current()
+    && (currentView() === "stand" || !$("playMode").hidden);
+  try {
+    if (want && !wakeLock && "wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch (e) { wakeLock = null; }
+}
+document.addEventListener("visibilitychange", syncWake);
 // Gespeelde games in een sessie: een duo-game is 1 game. Elke game levert in dubbelspel 2 spelerspunten op,
 // dus bij oudere sessies (zonder duo-telling) is het de helft van alle spelerspunten. Het hoogste van de twee telt.
 function gamesPlayed(s) {
@@ -180,28 +357,151 @@ function initFastLogin(clientId) {
     cloud.tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: clientId, scope: "openid email profile",
       callback: async r => {
-        const done = cloud.loginDone; cloud.loginDone = null;
+        const done = cloud.loginDone; cloud.loginDone = null; cloud.loginStarted = 0;
         try {
           if (r.error) throw new Error(r.error_description || r.error);
+          cloud.justSignedIn = true;
           await cloud.auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(null, r.access_token));
-        } catch (e) { notice(t("login.fail", { msg: e.message })); }
+          cloud.loginFailed = "";
+        } catch (e) { loginTrouble(t("login.fail", { msg: e.message }), e); }
         if (done) done();
       },
-      error_callback: () => { const done = cloud.loginDone; cloud.loginDone = null; if (done) done(); },
+      // venster dicht, geblokkeerd of mislukt: melden en de andere manier aanbieden
+      error_callback: err => {
+        const done = cloud.loginDone; cloud.loginDone = null; cloud.loginStarted = 0;
+        const type = err && err.type;
+        loginTrouble(t(type === "popup_failed_to_open" ? "login.blocked" : type === "popup_closed" ? "login.closed" : "login.unknown"), err);
+        if (done) done();
+      },
     });
   }).catch(() => {});
 }
-async function login() {
-  if (cloud.tokenClient) {
+// Inloggen bijhouden (zichtbaar in de Firebase-console, collectie "users"): aantal keer ingelogd,
+// aantal bezoeken als ingelogde gebruiker, en wanneer voor het eerst en voor het laatst.
+const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+
+// ---------- Beheer: overzicht van gebruikers (alleen voor de maker) ----------
+async function renderAdmin() {
+  const box = $("adminBody"); box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
+  let users;
+  try { users = (await cloud.db.collection("users").get()).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (err) { box.innerHTML = `<p class="hint warnmsg">${esc(t("adm.fail", { msg: err.code || err.message }))}</p>`; return; }
+  const now = Date.now(), DAY = 864e5, lc = lang === "en" ? "en-GB" : "nl-NL";
+  const when = ms => {
+    if (!ms) return "–";
+    const d = new Date(ms), days = Math.floor((new Date(dayKey(now)) - new Date(dayKey(ms))) / DAY), hm = d.toLocaleTimeString(lc, { hour: "2-digit", minute: "2-digit" });
+    return days === 0 ? t("adm.today", { t: hm }) : days === 1 ? t("adm.yesterday", { t: hm }) : days < 7 ? t("adm.daysAgo", { n: days }) : d.toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" });
+  };
+  const active7 = users.filter(u => now - (u.lastVisit || 0) < 7 * DAY).length;
+  const new30 = users.filter(u => now - (u.firstLogin || 0) < 30 * DAY).length;
+  const logins = users.reduce((a, u) => a + (Number(u.logins) || 0), 0);
+  const tiles = [[users.length, "adm.users"], [active7, "adm.active7"], [new30, "adm.new30"], [logins, "adm.logins"]];
+  // actieve gebruikers per dag, laatste 30 dagen
+  const keys = Array.from({ length: 30 }, (_, i) => dayKey(now - (29 - i) * DAY));
+  const per = keys.map(k => users.filter(u => u.days && Number(u.days[k]) > 0).length);
+  const max = Math.max(1, ...per), W = 340, H = 150, padL = 18, padB = 20, bw = (W - padL - 4) / 30;
+  const yTicks = [...new Set([0, Math.ceil(max / 2), max])];
+  const bars = per.map((n, i) => { const h = n / max * (H - padB - 10), x = padL + i * bw + bw * 0.18, w = bw * 0.64, y = H - padB - h;
+    const lab = new Date(keys[i]).toLocaleDateString(lc, { weekday: "short", day: "numeric", month: "short" });
+    return `<g class="abar"><rect class="hit" x="${padL + i * bw}" y="0" width="${bw}" height="${H - padB}" fill="transparent"><title>${esc(lab)}: ${n}</title></rect>${n ? `<path d="M${x},${H - padB} V${y + 4} q0,-4 4,-4 h${w - 8} q4,0 4,4 V${H - padB} Z"><title>${esc(lab)}: ${n}</title></path>` : ""}</g>`; }).join("");
+  const grid = yTicks.map(v => { const y = H - padB - v / max * (H - padB - 10); return `<line x1="${padL}" x2="${W}" y1="${y}" y2="${y}" class="agrid"/><text x="${padL - 6}" y="${y + 4}" text-anchor="end">${v}</text>`; }).join("");
+  const xl = [0, 10, 20, 29].map(i => `<text x="${padL + i * bw + bw / 2}" y="${H - 5}" text-anchor="${i === 29 ? "end" : i === 0 ? "start" : "middle"}">${esc(new Date(keys[i]).toLocaleDateString(lc, { day: "numeric", month: "short" }))}</text>`).join("");
+  const hasDays = users.some(u => u.days);
+  const rows = users.slice().sort((a, b) => (b.lastVisit || 0) - (a.lastVisit || 0)).map(u => `<li>
+    <div class="auser"><b>${esc(u.name || t("adm.noName"))}${u.id === cloud.user.uid ? ` <small>(${esc(t("adm.you"))})</small>` : ""}</b>
+      <span class="acount"><b>${Number(u.logins) || 0}</b> ${esc(t("adm.loginsShort"))} · <b>${Number(u.visits) || 0}</b> ${esc(t("adm.visitsShort"))}</span></div>
+    <small>${esc(t("adm.lastVisit"))}: ${esc(when(u.lastVisit))} · ${esc(t("adm.lastLogin"))}: ${esc(when(u.lastLogin))}</small>
+    <small>${esc(t("adm.since", { d: u.firstLogin ? new Date(u.firstLogin).toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" }) : "–" }))} · ${esc(t(u.platform === "app" ? "adm.app" : "adm.browser"))}</small></li>`).join("");
+  // problemen afgelopen 7 dagen (inlogproblemen en andere fouten), gegroepeerd per melding
+  // fouten ouder dan 90 dagen opruimen (zoals in de privacyverklaring staat)
+  cloud.db.collection("errors").where("at", "<", now - 90 * DAY).limit(100).get().then(q => q.docs.forEach(d => d.ref.delete().catch(() => {}))).catch(() => {});
+  let errs = [], errFail = false;
+  try { errs = (await cloud.db.collection("errors").where("at", ">=", now - 7 * DAY).limit(300).get()).docs.map(d => d.data()); } catch (e) { errFail = true; }
+  const dev = ua => /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : t("adm.computer");
+  const group = list => { const m = new Map(); list.forEach(e => { const k = String(e.msg).slice(0, 90); const g = m.get(k) || { msg: k, n: 0, last: 0, devs: new Set() }; g.n++; g.last = Math.max(g.last, e.at || 0); g.devs.add(dev(e.ua || "")); m.set(k, g); }); return [...m.values()].sort((a, b) => b.n - a.n).slice(0, 6); };
+  const loginErrs = errs.filter(e => String(e.msg).startsWith("login: ")), appErrs = errs.filter(e => !String(e.msg).startsWith("login: "));
+  const LOGIN_CODES = { popup_failed_to_open: "adm.lp.blocked", "auth/popup-blocked": "adm.lp.blocked", popup_closed: "adm.lp.closed", "auth/popup-closed-by-user": "adm.lp.closed",
+    "auth/network-request-failed": "adm.lp.network", "auth/unauthorized-domain": "adm.lp.domain", "auth/internal-error": "adm.lp.internal", unknown: "adm.lp.unknown" };
+  const label = m => { const c = m.replace(/^login: /, ""); return LOGIN_CODES[c] ? t(LOGIN_CODES[c]) + " (" + c + ")" : c; };
+  const gl = list => list.length ? `<ul class="alist">${group(list).map(g => `<li><div class="auser"><b>${esc(label(g.msg))}</b><span class="acount"><b>${g.n}</b>×</span></div><small>${esc(t("adm.lastSeen"))}: ${esc(when(g.last))} · ${esc([...g.devs].join(", "))}</small></li>`).join("")}</ul>` : `<p class="hint">${esc(t("adm.noProblems"))}</p>`;
+  const problems = errFail ? `<p class="hint warnmsg">${esc(t("adm.errFail"))}</p>`
+    : `<h4 class="asub">${esc(t("adm.loginProblems"))} (${loginErrs.length})</h4>${gl(loginErrs)}<h4 class="asub">${esc(t("adm.appErrors"))} (${appErrs.length})</h4>${gl(appErrs)}`;
+  box.innerHTML = `<div class="atiles">${tiles.map(([n, k]) => `<div class="atile"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("")}</div>
+    <div class="setsec"><h3>${esc(t("adm.chart"))}</h3>
+      <svg class="achart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("adm.chart"))}">${grid}${bars}${xl}</svg>
+      ${hasDays ? "" : `<p class="hint">${esc(t("adm.chartFrom"))}</p>`}</div>
+    <div class="setsec"><h3>${esc(t("adm.problems"))}</h3>${problems}</div>
+    <div class="setsec"><h3>${esc(t("adm.list"))}</h3><ul class="alist">${rows}</ul></div>
+    <button type="button" class="adminreload" id="adminReload">${esc(t("adm.reload"))}</button>`;
+  $("adminReload").onclick = renderAdmin;
+}
+
+async function trackLogin() {
+  const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
+  cloud.tracked = u.uid;
+  const signedIn = !!cloud.justSignedIn; cloud.justSignedIn = false;
+  try {
+    const ref = cloud.db.collection("users").doc(u.uid), d = await ref.get(), o = d.exists ? d.data() : {}, now = Date.now();
+    // per dag hoe vaak de app is geopend (laatste 60 dagen), voor de grafiek op de beheerpagina
+    const days = { ...(o.days && typeof o.days === "object" ? o.days : {}) }, today = dayKey(now);
+    days[today] = (Number(days[today]) || 0) + 1;
+    Object.keys(days).sort().slice(0, -60).forEach(k => delete days[k]);
+    const data = {
+      days,
+      name: (u.displayName || "").slice(0, 60),
+      logins: (Number(o.logins) || 0) + (signedIn || !d.exists ? 1 : 0),
+      visits: (Number(o.visits) || 0) + 1,
+      firstLogin: Number(o.firstLogin) || now,
+      lastLogin: signedIn || !d.exists ? now : (Number(o.lastLogin) || now),
+      lastVisit: now,
+      platform: standalone() ? "app" : "browser",
+    };
+    // oude Firebase-regels kennen het veld "days" nog niet: dan zonder opslaan
+    try { await ref.set(data); } catch (e) { delete data.days; await ref.set(data); }
+  } catch (e) {}
+}
+// Inlogproblemen kunnen pas na inloggen naar Firebase (alleen ingelogde gebruikers mogen schrijven):
+// daarom eerst op dit apparaat bewaren en bij de volgende geslaagde login doorsturen.
+const LP_KEY = LKEY + "-inlogproblemen";
+function queueLoginProblem(msg, err) {
+  try {
+    const list = JSON.parse(localStorage.getItem(LP_KEY) || "[]");
+    list.push({ msg: "login: " + ((err && (err.code || err.type)) || msg).toString().slice(0, 120), at: Date.now() });
+    localStorage.setItem(LP_KEY, JSON.stringify(list.slice(-10)));
+  } catch (e) {}
+}
+function flushLoginProblems() {
+  let list = []; try { list = JSON.parse(localStorage.getItem(LP_KEY) || "[]"); localStorage.removeItem(LP_KEY); } catch (e) {}
+  list.forEach(p => cloud.db.collection("errors").add({
+    msg: String(p.msg).slice(0, 400), stack: "", url: location.pathname, ua: navigator.userAgent.slice(0, 200), v: APP_VERSION, at: Number(p.at) || Date.now(),
+  }).catch(() => {}));
+}
+function loginTrouble(msg, err) {
+  if (cloud.user) return;
+  queueLoginProblem(msg, err);
+  cloud.loginFailed = msg; notice(msg); renderAccount();
+  try { console.warn("login", err); } catch (e) {}
+}
+// Kwam je terug in de app zonder dat het inloggen is afgerond (bijv. venster wit of vastgelopen)? Dan alsnog melden.
+window.addEventListener("focus", () => {
+  if (!cloud.loginStarted || cloud.user) return;
+  const started = cloud.loginStarted;
+  setTimeout(() => { if (cloud.loginStarted === started && !cloud.user && Date.now() - started > 4000) { cloud.loginStarted = 0; loginTrouble(t("login.stuck")); } }, 5000);
+});
+async function login(useFirebase) {
+  cloud.loginFailed = "";
+  // in de geïnstalleerde app werkt het Google-venster niet altijd: daar meteen de Firebase-manier
+  if (cloud.tokenClient && !useFirebase && !standalone()) {
     // altijd de accountkeuze van Google tonen, ook als er maar één account is
-    return new Promise(res => { cloud.loginDone = res; cloud.tokenClient.requestAccessToken({ prompt: "select_account" }); });
+    return new Promise(res => { cloud.loginDone = res; cloud.loginStarted = Date.now(); cloud.tokenClient.requestAccessToken({ prompt: "select_account" }); });
   }
   const p = new firebase.auth.GoogleAuthProvider();
   p.setCustomParameters({ prompt: "select_account" });
-  try { await cloud.auth.signInWithPopup(p); }
+  try { cloud.justSignedIn = true; await cloud.auth.signInWithPopup(p); }
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
-    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") notice(t("login.fail", { msg: e.message }));
+    else if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
+    else if (e && e.code !== "auth/cancelled-popup-request") loginTrouble(t("login.fail", { msg: e.message }), e);
   }
 }
 function logout() { cloud.auth.signOut(); }
@@ -230,6 +530,10 @@ async function deleteAccount() {
     }
     clearTimeout(cloud.pubTimer);
     await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
+    await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
+    await planRef(u.uid).delete().catch(() => {});
+    await cloud.db.collection("users").doc(u.uid).delete().catch(() => {});
+    if (u.email) await emailRef(await mailKey(u.email)).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
     saveLocal();
@@ -242,7 +546,12 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
-  renderAccount();
+  if (cloud.user) flushLoginProblems();
+  try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
+  // privacyverklaring is voorlopig alleen zichtbaar voor de beheerder (de maker van de app)
+  $("privLink").hidden = !isAdmin();
+  try { localStorage.setItem(LKEY + "-beheerder", isAdmin() ? "1" : "0"); } catch (e) {}
+  renderAccount(); loadClubs();
   if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
   if (!cloud.user) {
     // na uitloggen: online spellen niet meer op dit apparaat tonen
@@ -263,7 +572,7 @@ async function onAuth() {
       });
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
-  loadOwnProfile();
+  loadOwnProfile(); loadSocial(); loadMyPlans(); trackLogin();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -312,6 +621,7 @@ function watchCurrent() {
     }
     const to = snap.data().movedTo;
     if (to) { delete store.games[id]; if (store.currentId === id) { store.currentId = null; saveLocal(); joinGame(to); } return; }
+    notifyNew(store.games[id], snap.data());
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     saveLocal(); render();
   }, e => notice(t("cloud.readFail", { msg: e.message })));
@@ -344,6 +654,13 @@ function mutate(fn) {
     if (!cloud.on || !cloud.user) { needLogin("login.toEdit"); return; }
     fn(g); render();
     const ref = gref(g.id);
+    // zonder verbinding: de lokale stand wegschrijven; Firebase verstuurt hem zodra er weer bereik is
+    const offlineSave = () => {
+      const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now();
+      out.lockedN = Math.max(Number(g.lockedN) || 0, lockedTail(out.sessions));
+      ref.set(out).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+    };
+    if (!navigator.onLine) { offlineSave(); return; }
     cloud.db.runTransaction(async tr => {
       const s = await tr.get(ref);
       if (!s.exists) throw new Error("not found");
@@ -353,12 +670,19 @@ function mutate(fn) {
       fn(d); d.updated = Date.now();
       const out = clone(d); delete out.cloud; delete out.id;
       // Niet de maker? Dan blijven bestaande sessies precies zoals ze online staan; alleen nieuwe sessies komen erbij.
+      const old = Array.isArray(raw.sessions) ? raw.sessions : [];
       if (raw.owner !== cloud.user.uid) {
-        const old = Array.isArray(raw.sessions) ? raw.sessions : [];
         out.sessions = [...out.sessions.filter(x => !before.has(x.id)), ...old];
       }
+      // vastgezette sessies (de staart) precies laten zoals ze online staan
+      const keep = Math.min(Number(raw.lockedN) || 0, old.length);
+      if (keep) {
+        const tail = old.slice(old.length - keep), ids = new Set(tail.map(x => x && x.id));
+        out.sessions = [...out.sessions.filter(x => !ids.has(x.id)), ...tail];
+      }
+      out.lockedN = Math.max(keep, lockedTail(out.sessions));
       tr.set(ref, out);
-    }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+    }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(t("cloud.saveFail", { msg: e.message })); });
   } else {
     fn(g); g.updated = Date.now(); if (g !== temp) saveLocal(); render();
   }
@@ -366,11 +690,17 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", ...Object.keys(GAME_VIEWS)];
+const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", "beheer", ...Object.keys(GAME_VIEWS)];
+// beheer: alleen voor de maker van de app (zelfde ID staat in de Firebase-regels)
+const ADMIN_UIDS = ["FEgElvIL86RqnxvSyQQ1ZDyJNwn2"];
+const isAdmin = () => !!(cloud.user && ADMIN_UIDS.includes(cloud.user.uid));
+const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden", "instellingen"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
   if (!ALL_VIEWS.includes(h)) return "start";
+  if (LOGIN_VIEWS.includes(h) && !cloud.user) return "start";
+  if (h === "beheer" && !isAdmin()) return "start";
   if (GAME_VIEWS[h] && !current()) return "spellen";
   return h;
 }
@@ -379,11 +709,26 @@ let menuOpen = false;
 function setMenu(open) { menuOpen = !!open; route(); if (menuOpen) window.scrollTo({ top: 0, behavior: "smooth" }); }
 function route() {
   const v = currentView(), g = current(), inGame = !!GAME_VIEWS[v];
+  if (!$("notice").hidden && v !== noticeView) { if (Date.now() - noticeAt < 150) noticeView = v; else notice(""); }
   $("viewStart").hidden = v !== "start";
   $("viewGames").hidden = v !== "spellen";
   $("viewPlayer").hidden = v !== "speler";
+  $("viewClubs").hidden = v !== "clubs";
+  $("viewFriends").hidden = v !== "vrienden";
+  $("viewStats").hidden = v !== "statistieken";
+  $("viewSettings").hidden = v !== "instellingen";
+  const wasAdmin = !$("viewAdmin").hidden; $("viewAdmin").hidden = v !== "beheer";
+  if (v === "beheer" && !wasAdmin) renderAdmin();
+  document.querySelectorAll(".menulinks a[data-view]").forEach(a => {
+    if (a.dataset.view === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    a.hidden = (LOGIN_VIEWS.includes(a.dataset.view) && !cloud.user) || (a.dataset.view === "beheer" && !isAdmin());
+  });
+  if (v === "clubs") loadClubs();
   Object.entries(GAME_VIEWS).forEach(([k, id]) => { $(id).hidden = k !== v; });
   $("tabs").hidden = !inGame;
+  // naam van het open spel bovenaan, boven Stand / Sessies / Ranglijst
+  $("gameHead").hidden = !inGame || !current();
+  if (current()) $("gameHeadName").textContent = current().name;
   $("unsavedBox").hidden = !(inGame && g && !g.cloud); // boven de tabs: dit spel wordt niet bewaard
   if (!$("unsavedBox").hidden) {
     // niet ingelogd: inloggen en opslaan; wel ingelogd (spel stond al open): zelf kiezen tussen opslaan en weggooien
@@ -396,12 +741,15 @@ function route() {
   // gegevens overzetten: alleen voor wie het spel heeft gemaakt
   $("transfer").hidden = v !== "stand" || !(g && g.cloud && cloud.user && g.owner === cloud.user.uid);
   $("menuPanel").hidden = !menuOpen;
-  $("thisGame").hidden = !(inGame && g);
+  $("thisGame").hidden = true; // spelbeheer staat bij Mijn spellen
   // het menu is er alleen voor wie is ingelogd
   if (!cloud.user) menuOpen = false;
   $("openMenu").hidden = !cloud.user;
   $("menuPanel").hidden = !menuOpen;
   $("openMenu").setAttribute("aria-expanded", String(menuOpen));
+  document.body.classList.toggle("menu-open", menuOpen);
+  if (!GAME_VIEWS[v] && !$("playMode").hidden) closePlayMode();
+  syncWake();
 }
 window.addEventListener("hashchange", () => { menuOpen = false; render(); if (currentView() === "speler") renderPlayer(location.hash.slice(8)); window.scrollTo({ top: 0 }); });
 $("openMenu").onclick = () => setMenu(!menuOpen);
@@ -412,7 +760,7 @@ document.querySelector("h1 .home").addEventListener("click", e => {
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
 $("closeMenu").onclick = () => setMenu(false);
-document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; }));
+document.querySelectorAll(".menulinks a").forEach(a => a.addEventListener("click", () => { menuOpen = false; setTimeout(render, 0); }));
 $("langBtn").onclick = () => {
   lang = lang === "nl" ? "en" : "nl";
   try { localStorage.setItem("padel-lang", lang); } catch (e) {}
@@ -420,11 +768,65 @@ $("langBtn").onclick = () => {
 };
 
 // ---------- Meldingen en account ----------
-function notice(msg) { const n = $("notice"); n.textContent = msg; n.hidden = !msg; }
+// een melding hoort bij de pagina waar hij verschijnt; ga je naar een andere pagina, dan verdwijnt hij
+let noticeView = "", noticeAt = 0;
+function notice(msg) { $("noticeText").textContent = msg || ""; $("notice").hidden = !msg; noticeView = currentView(); noticeAt = Date.now(); }
+$("noticeClose").onclick = () => notice("");
 function needLogin(whatKey) {
   notice(t("login.need", { what: t(whatKey) }));
   go("start"); window.scrollTo({ top: 0, behavior: "smooth" });
 }
+// account verwijderen staat bij Instellingen; eerste tik vraagt bevestiging
+let delArmed = false;
+function resetDel() { delArmed = false; $("delAcct").disabled = false; $("delAcct").textContent = t("acct.delete"); $("acctMsg").textContent = ""; }
+$("delAcct").onclick = async () => {
+  if (!cloud.user) return;
+  if (!delArmed) {
+    delArmed = true; $("delAcct").textContent = t("acct.ask");
+    const n = allGames().filter(g => g.cloud && g.owner === cloud.user.uid).length;
+    $("acctMsg").textContent = n ? t("acct.warn", { n: nn(n, "n.spel", "n.spellen") }) : t("acct.warn0");
+    return;
+  }
+  $("delAcct").disabled = true;
+  const ok = await deleteAccount();
+  if (!ok) { delArmed = false; $("delAcct").disabled = false; $("delAcct").textContent = t("acct.delete"); }
+};
+
+// elk zoekveld krijgt een × om de tekst te wissen
+["clubSearch", "acQuery", "playerSearch"].forEach(id => {
+  const inp = $(id); if (!inp) return;
+  const wrap = document.createElement("span"); wrap.className = "clrwrap" + (inp.classList.contains("psearch") ? " full" : "");
+  inp.parentNode.insertBefore(wrap, inp); wrap.appendChild(inp);
+  const x = document.createElement("button"); x.type = "button"; x.className = "clr"; x.textContent = "×"; x.hidden = true;
+  x.setAttribute("aria-label", t("clr.label")); wrap.appendChild(x);
+  const sync = () => { x.hidden = !inp.value; };
+  inp.addEventListener("input", sync); inp.addEventListener("change", sync);
+  x.onclick = () => { inp.value = ""; sync(); inp.dispatchEvent(new Event("input", { bubbles: true })); if (id === "acQuery") { $("acResults").innerHTML = ""; $("acSource").textContent = ""; } inp.focus(); };
+});
+
+// elke melding krijgt een × om hem weg te klikken
+const MSG_SEL = "#toolMsg,#acMsg,#plMsg,#editMsg,#ngMsg,#saveMsg,#transferMsg,#acctMsg,.loginmsg";
+function syncCloser(el) {
+  const b = el.querySelector(":scope > .mclose");
+  const txt = [...el.childNodes].filter(n => n !== b).map(n => n.textContent).join("").trim();
+  if (txt && !b) {
+    const x = document.createElement("button"); x.type = "button"; x.className = "mclose"; x.textContent = "×";
+    x.setAttribute("aria-label", t("nt.close"));
+    x.onclick = () => { el.textContent = ""; if (el.id === "acctMsg") resetDel(); };
+    el.classList.add("hasclose"); el.append(x);
+  } else if (!txt && b) { b.remove(); el.classList.remove("hasclose"); }
+}
+new MutationObserver(ms => {
+  const seen = new Set();
+  for (const m of ms) {
+    const n = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    const el = n && n.closest(MSG_SEL); if (el) seen.add(el);
+    m.addedNodes.forEach(a => { if (a.nodeType === 1) { if (a.matches(MSG_SEL)) seen.add(a); a.querySelectorAll(MSG_SEL).forEach(e => seen.add(e)); } });
+  }
+  seen.forEach(syncCloser);
+}).observe(document.body, { childList: true, subtree: true, characterData: true });
+document.querySelectorAll(MSG_SEL).forEach(syncCloser);
+
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#4285F4" d="M45.1 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11.8c-.5 2.8-2.1 5.1-4.4 6.7v5.6h7.2c4.2-3.9 6.5-9.6 6.5-16.3z"/><path fill="#34A853" d="M24 46c6 0 11-2 14.6-5.3l-7.2-5.6c-2 1.3-4.5 2.1-7.4 2.1-5.7 0-10.6-3.9-12.3-9.1H4.3v5.8C7.9 41.1 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.7 28.1c-.4-1.3-.7-2.7-.7-4.1s.3-2.8.7-4.1v-5.8H4.3C2.8 17.1 2 20.4 2 24s.8 6.9 2.3 9.9l7.4-5.8z"/><path fill="#EA4335" d="M24 10.8c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C35 4.2 30 2 24 2 15.4 2 7.9 6.9 4.3 14.1l7.4 5.8c1.7-5.2 6.6-9.1 12.3-9.1z"/></svg>`;
 function renderAccount() {
   const a = $("account");
@@ -432,25 +834,17 @@ function renderAccount() {
   if (cloud.loading) { a.innerHTML = `<button type="button" class="google big" disabled>${GOOGLE_G}${esc(t("login"))}</button>`; return; }
   if (!cloud.on) { a.innerHTML = ""; return; }
   if (cloud.user) {
-    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>
-      <button type="button" class="danger-outline" id="delAcct">${esc(t("acct.delete"))}</button><p class="hint warnmsg" id="acctMsg" role="status"></p>`;
+    a.innerHTML = `<span class="who">${esc(t("loggedInAs"))} <b></b></span><button type="button" id="logoutBtn">${esc(t("logout"))}</button>`;
     a.querySelector("b").textContent = cloud.user.email || cloud.user.displayName || "Google";
     $("logoutBtn").onclick = logout;
-    let armed = false;
-    $("delAcct").onclick = async () => {
-      if (!armed) {
-        armed = true; $("delAcct").textContent = t("acct.ask");
-        const n = allGames().filter(g => g.cloud && g.owner === cloud.user.uid).length;
-        $("acctMsg").textContent = n ? t("acct.warn", { n: nn(n, "n.spel", "n.spellen") }) : t("acct.warn0");
-        return;
-      }
-      $("delAcct").disabled = true;
-      const ok = await deleteAccount();
-      if (!ok && $("delAcct")) { $("delAcct").disabled = false; armed = false; $("delAcct").textContent = t("acct.delete"); }
-    };
+    $("setWho").textContent = t("loggedInAs") + " " + (cloud.user.email || cloud.user.displayName || "Google");
+    resetDel();
   } else {
-    a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`;
-    $("loginBtn").onclick = login;
+    // lukt het snelle inloggen niet, dan verschijnt een tweede knop met de andere (Firebase-)manier
+    a.innerHTML = `<button type="button" class="google big" id="loginBtn">${GOOGLE_G}${esc(t("login"))}</button>`
+      + (cloud.loginFailed ? `<p class="hint warnmsg loginmsg" role="status">${esc(cloud.loginFailed)}</p><button type="button" id="loginAlt">${esc(t("login.alt"))}</button>` : "");
+    $("loginBtn").onclick = () => login();
+    if ($("loginAlt")) $("loginAlt").onclick = () => login(true);
   }
 }
 
@@ -472,10 +866,90 @@ function myStats() {
   s0.l = Math.max(0, s0.gp - s0.w);
   return s0;
 }
+// Statistieken over tijd: per sessie het winstpercentage, beste partner, winstreeks en onderlinge resultaten
+function myTimeline() {
+  const rows = [];
+  allGames().forEach(g => {
+    const me = myPid(g); if (!me) return;
+    g.sessions.forEach(s => {
+      const i = s.duos.findIndex(d => d.members.includes(me)); if (i < 0) return;
+      const own = Number(s.scores[me]) || 0, gp = Math.max(gamesPlayed(s), own), r = matchResult(s);
+      const partner = s.duos[i].members.find(x => x !== me);
+      rows.push({ date: s.date, game: g.name, w: own, gp, res: r === -1 ? "d" : r === i ? "w" : "l",
+        partner: partner ? pname(g, partner) : "", opp: duoName(g, s.duos[1 - i]) });
+    });
+  });
+  return rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+function statsOf(rows) {
+  const trend = rows.slice(-12).map(r => ({ d: r.date, p: r.gp ? Math.round(100 * r.w / r.gp) : 0 }));
+  const by = {};
+  rows.forEach(r => { if (!r.partner) return; const e = by[r.partner] = by[r.partner] || { name: r.partner, n: 0, w: 0, gp: 0 }; e.n++; e.w += r.w; e.gp += r.gp; });
+  const parts = Object.values(by).filter(e => e.gp > 0);
+  const best = parts.filter(e => e.n >= 2).sort((a, b) => b.w / b.gp - a.w / a.gp || b.n - a.n)[0] || parts.sort((a, b) => b.n - a.n)[0];
+  let cur = 0, top = 0, run = 0;
+  rows.forEach(r => { run = r.res === "w" ? run + 1 : 0; top = Math.max(top, run); });
+  for (let k = rows.length - 1; k >= 0 && rows[k].res === "w"; k--) cur++;
+  const h = {};
+  rows.forEach(r => { const e = h[r.opp] = h[r.opp] || { name: r.opp, w: 0, d: 0, l: 0 }; e[r.res]++; });
+  const h2h = Object.values(h).sort((a, b) => (b.w + b.d + b.l) - (a.w + a.d + a.l)).slice(0, 4);
+  return { trend, best: best ? { name: best.name, n: best.n, p: Math.round(100 * best.w / best.gp) } : null, streak: { cur, top }, h2h };
+}
+// lijngrafiek van het winstpercentage per sessie (één reeks, dus geen legenda)
+const TC = { W: 320, H: 150, L: 34, R: 40, T: 14, B: 26 };
+function trendChart(trend) {
+  if (!trend || trend.length < 2) return `<p class="hint">${esc(t("st.fewData"))}</p>`;
+  const { W, H, L, R, T, B } = TC, n = trend.length;
+  const x = k => L + (W - L - R) * (k / (n - 1)), y = p => T + (H - T - B) * (1 - p / 100);
+  const day = d => { const z = new Date(d); return isNaN(z) ? "" : z.toLocaleDateString(locale(), { day: "numeric", month: "short" }); };
+  const pts = trend.map((r, k) => [x(k), y(r.p)]);
+  const line = pts.map((q, k) => (k ? "L" : "M") + q[0].toFixed(1) + " " + q[1].toFixed(1)).join(" ");
+  const area = line + ` L${pts[n - 1][0].toFixed(1)} ${y(0)} L${pts[0][0].toFixed(1)} ${y(0)} Z`;
+  const grid = [0, 50, 100].map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="tc-grid"/><text x="${L - 6}" y="${y(v) + 4}" class="tc-ax" text-anchor="end">${v}%</text>`).join("");
+  const last = trend[n - 1], lp = pts[n - 1];
+  const edge = k => k <= 0 ? L : k >= n ? W - R : (pts[k - 1][0] + pts[k][0]) / 2;
+  const hits = trend.map((r, k) => `<rect class="tc-hit" x="${edge(k).toFixed(1)}" y="${T}" width="${(edge(k + 1) - edge(k)).toFixed(1)}" height="${H - T - B}" data-k="${k}"/>`).join("");
+  const rows = trend.map(r => `<tr><td>${esc(day(r.d))}</td><td>${r.p}%</td></tr>`).join("");
+  return `<div class="tchart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("st.aria", { n, p: last.p }))}">
+    ${grid}<path d="${area}" class="tc-area"/><path d="${line}" class="tc-line"/>
+    <line class="tc-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/>
+    <circle class="tc-dot tc-hov" r="4" cx="0" cy="0" visibility="hidden"/>
+    <circle class="tc-dot" r="4" cx="${lp[0].toFixed(1)}" cy="${lp[1].toFixed(1)}"/>
+    <text x="${(lp[0] + 8).toFixed(1)}" y="${(lp[1] + 4).toFixed(1)}" class="tc-end">${last.p}%</text>
+    <text x="${L}" y="${H - 6}" class="tc-ax">${esc(day(trend[0].d))}</text><text x="${W - R}" y="${H - 6}" class="tc-ax" text-anchor="end">${esc(day(last.d))}</text>
+    ${hits}</svg><div class="tc-tip" hidden></div>
+    <table class="sr-only"><caption>${esc(t("st.chart"))}</caption><tr><th>${esc(t("st.date"))}</th><th>%</th></tr>${rows}</table></div>`;
+}
+function wireChart(box, trend) {
+  const svg = box.querySelector(".tchart svg"); if (!svg) return;
+  const tip = box.querySelector(".tc-tip"), cross = svg.querySelector(".tc-cross"), hov = svg.querySelector(".tc-hov");
+  const day = d => { const z = new Date(d); return isNaN(z) ? "" : z.toLocaleDateString(locale(), { day: "numeric", month: "long" }); };
+  const { W, H, L, R, T, B } = TC, n = trend.length;
+  const show = k => {
+    const px = L + (W - L - R) * (k / (n - 1)), py = T + (H - T - B) * (1 - trend[k].p / 100);
+    cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+    hov.setAttribute("cx", px); hov.setAttribute("cy", py); hov.setAttribute("visibility", "visible");
+    tip.hidden = false; tip.textContent = t("st.tip", { d: day(trend[k].d), p: trend[k].p });
+    const box = tip.parentElement.getBoundingClientRect(), want = box.width * px / W - tip.offsetWidth / 2;
+    tip.style.left = Math.max(4, Math.min(box.width - tip.offsetWidth - 4, want)) + "px";
+  };
+  const hide = () => { cross.setAttribute("visibility", "hidden"); hov.setAttribute("visibility", "hidden"); tip.hidden = true; };
+  svg.querySelectorAll(".tc-hit").forEach(r => { r.addEventListener("pointerenter", () => show(+r.dataset.k)); r.addEventListener("pointerdown", () => show(+r.dataset.k)); });
+  svg.addEventListener("pointerleave", hide);
+}
+function statsHtml(st) {
+  if (!st) return "";
+  const h2h = (st.h2h || []).map(e => `<li><span>${esc(t("st.vs", { name: e.name }))}</span><b>${e.w}–${e.d}–${e.l}</b></li>`).join("");
+  return trendChart(st.trend) + `<ul class="pllist stl">
+    ${st.best ? `<li><span>${esc(t("st.best"))}<small>${esc(t("st.bestSub", { n: nn(st.best.n, "n.session", "n.sessions") }))}</small></span><b>${esc(st.best.name)} · ${st.best.p}%</b></li>` : ""}
+    <li><span>${esc(t("st.streak"))}<small>${esc(t("st.streakSub", { n: st.streak ? st.streak.top : 0 }))}</small></span><b>${st.streak ? st.streak.cur : 0}</b></li>
+    </ul>${h2h ? `<p class="hint sth">${esc(t("st.h2h"))}</p><ul class="pllist stl">${h2h}</ul>` : ""}`;
+}
+
 function renderStart() {
   const u = cloud.user;
   $("profileIn").hidden = !u; $("profileOut").hidden = !!u;
-  $("tryBox").hidden = !!u;
+  $("tryBox").hidden = !!u; $("menuManual").hidden = !u;
   if (!u) return;
   const name = u.displayName || (u.email || "").split("@")[0] || "";
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
@@ -485,9 +959,390 @@ function renderStart() {
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
+  const st = statsOf(myTimeline());
+  $("myStatsBox").hidden = !st.trend.length; $("myStatsEmpty").hidden = !!st.trend.length;
+  $("myStats").innerHTML = statsHtml(st); wireChart($("myStats"), st.trend);
   renderMates();
+  renderNotify();
+  renderSocial();
 }
 $("tryBtn").onclick = () => showNewGame();
+
+// ---------- Baan boeken: doorlinken naar het boekingsplatform van de club ----------
+const CLUBS = [
+  { id: "terbregge", name: "Padelclub Terbregge", city: "Rotterdam", via: "Padelclub Rotterdam", url: "https://player.padelos.co/club/216886" },
+  { id: "lakeseven", name: "Lake Seven", city: "Rotterdam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/77405" },
+  { id: "racketsport", name: "Racket Sport Schiedam", city: "Schiedam", via: "KNLTB Meet & Play", url: "https://meetandplay.nl/club/88000" },
+  { id: "vanvliet", name: "T.V. Van Vliet", city: "Schiedam", via: "KNLTB Meet & Play", url: "https://www.meetandplay.nl/club/76240" },
+  { id: "padelcity", name: "Padel City Fletcher Airport", city: "Rotterdam", via: "Playtomic", url: "https://playtomic.com/clubs/padel-city-rotterdam" },
+  { id: "solidhealth", name: "Solid Health Club", city: "Rotterdam", via: "Playtomic", url: "https://playtomic.com/clubs/sportpark-blijdorp" },
+];
+const BOOK_TAB = "padel-boeken"; // altijd hetzelfde aparte tabblad voor het boeken
+// clubs die spelers zelf toevoegen staan in de collectie "clubs" (id "c:<docId>")
+let userClubs = [], clubsLoaded = 0;
+// clubs die je uit je eigen lijst hebt gehaald (standaardclubs en clubs van anderen); bewaard op dit apparaat en in plans/<uid>
+let hiddenClubs = [];
+try { hiddenClubs = JSON.parse(localStorage.getItem(LKEY + "-clubs-weg") || "[]"); } catch (e) { hiddenClubs = []; }
+function saveHiddenLocal() { try { localStorage.setItem(LKEY + "-clubs-weg", JSON.stringify(hiddenClubs)); } catch (e) {} }
+function setHidden(list) {
+  hiddenClubs = [...new Set(list)].slice(0, 300); saveHiddenLocal();
+  if (cloud.user) planRef(cloud.user.uid).set({ hiddenClubs }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+}
+const everyClub = () => [...CLUBS, ...userClubs];
+const allClubs = () => everyClub().filter(c => !hiddenClubs.includes(c.id));
+const findClub = id => everyClub().find(c => c.id === id);
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+async function loadClubs(force) {
+  if (!cloud.user || (!force && Date.now() - clubsLoaded < 60e3)) return;
+  clubsLoaded = Date.now();
+  try {
+    const qs = await cloud.db.collection("clubs").limit(500).get();
+    userClubs = qs.docs.map(d => ({ id: "c:" + d.id, doc: d.id, name: d.data().name, city: d.data().city || "", url: d.data().url, via: hostOf(d.data().url), by: d.data().by, user: true }))
+      .filter(c => /^https:\/\//.test(c.url || ""));
+  } catch (e) { userClubs = []; }
+  renderBooking();
+  if (!$("saveClubRow").hidden) clubOptions($("saveClub"), $("saveClub").value);
+  if (!$("newGame").hidden) ngClubOptions();
+}
+const clubLink = c => `<div class="clubrow"><a class="club" href="${esc(c.url)}" target="${BOOK_TAB}" data-club="${esc(c.id)}"><span>${esc(c.name)}<small>${esc([c.city, t("book.via", { via: c.via })].filter(Boolean).join(" · "))}${c.user ? " · " + esc(t("cl.byPlayers")) : ""}</small></span><b>${esc(t("cl.book"))} ↗</b></a>${cloud.user ? `<button type="button" class="cdel" data-id="${esc(c.id)}" aria-label="${esc(t("cl.remove", { name: c.name }))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ""}</div>
+  <div class="cask" hidden data-for="${esc(c.id)}"><span>${esc(t(c.user && cloud.user && c.by === cloud.user.uid ? "cl.askOwn" : "cl.askHide", { name: c.name }))}</span><span class="gbtns"><button type="button" class="no">${esc(t("cancel"))}</button><button type="button" class="danger yes">${esc(t("cl.del"))}</button></span></div>`;
+function renderBooking() {
+  const q = norm($("clubSearch").value).trim();
+  const cx = $("clubSearch").parentNode.querySelector(".clr"); if (cx) cx.hidden = !$("clubSearch").value;
+  const list = allClubs().filter(c => !q || norm(c.name + " " + c.city + " " + c.via).includes(q)).sort((a, b) => a.name.localeCompare(b.name));
+  $("clubList").innerHTML = list.length ? list.map(clubLink).join("") : `<p class="hint">${esc(t("cl.none"))}</p>`;
+  $("clubList").querySelectorAll("a[data-club]").forEach(a => a.onclick = () => startBooking(a.dataset.club));
+  $("clubList").querySelectorAll("button.cdel").forEach(b => b.onclick = () => {
+    const ask = $("clubList").querySelector(`.cask[data-for="${CSS.escape(b.dataset.id)}"]`);
+    $("clubList").querySelectorAll(".cask").forEach(x => { if (x !== ask) x.hidden = true; });
+    ask.hidden = !ask.hidden;
+    ask.querySelector(".no").onclick = () => { ask.hidden = true; };
+    ask.querySelector(".yes").onclick = async () => {
+      const c = findClub(b.dataset.id); if (!c) return;
+      if (c.user && cloud.user && c.by === cloud.user.uid) { // eigen toegevoegde club: echt verwijderen
+        try { await cloud.db.collection("clubs").doc(c.doc).delete(); } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); return; }
+        await loadClubs(true);
+      } else setHidden([...hiddenClubs, c.id]); // standaardclub of club van een ander: alleen uit jouw lijst
+      renderBooking(); notice(t("cl.removed", { name: c.name }));
+    };
+  });
+  const nh = hiddenClubs.filter(id => everyClub().some(c => c.id === id)).length;
+  $("clubRestore").hidden = !nh; $("clubRestore").textContent = t("cl.restoreAll", { n: nh });
+  $("clubGoogle").hidden = q.length < 2;
+  if (q.length >= 2) { $("clubGoogle").href = "https://www.google.com/search?q=" + encodeURIComponent("padel " + $("clubSearch").value.trim() + " baan reserveren"); $("clubGoogle").textContent = t("cl.google", { q: $("clubSearch").value.trim() }); }
+  const g = current(), c = g && findClub(g.club);
+
+}
+$("clubSearch").oninput = () => renderBooking();
+$("clubRestore").onclick = () => { setHidden([]); renderBooking(); notice(t("cl.restoredAll")); };
+// Club zoeken bij "Club toevoegen": met Google (Places API, als googlePlacesKey in firebase-config.js staat),
+// anders met OpenStreetMap. Kiezen vult naam, plaats en website in; de speler hoeft geen link te plakken.
+const placesKey = () => (window.PADEL_FIREBASE || {}).googlePlacesKey || "";
+async function searchPlaces(q) {
+  if (placesKey()) try {
+    const r = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": placesKey(),
+        "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.websiteUri,places.googleMapsUri,places.addressComponents" },
+      body: JSON.stringify({ textQuery: /padel/i.test(q) ? q : "padel " + q, languageCode: "nl", regionCode: "NL", maxResultCount: 8 }),
+    });
+    if (!r.ok) throw new Error("Google " + r.status);
+    const j = await r.json();
+    return { src: "Google", list: (j.places || []).map(p => {
+      const city = ((p.addressComponents || []).find(c => (c.types || []).includes("locality")) || {}).longText || "";
+      return { name: (p.displayName || {}).text || "", address: p.formattedAddress || "", city, url: p.websiteUri || p.googleMapsUri || "" };
+    }) };  } catch (e) { console.warn("Google-zoeken mislukt, OpenStreetMap gebruikt", e); }
+  const u = "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=8&countrycodes=nl,be&q=" + encodeURIComponent(/padel/i.test(q) ? q : "padel " + q);
+  const r = await fetch(u, { headers: { "Accept-Language": "nl" } });
+  if (!r.ok) throw new Error("OpenStreetMap " + r.status);
+  const j = await r.json();
+  return { src: "OpenStreetMap", list: j.map(p => {
+    const a = p.address || {}, x = p.extratags || {};
+    const city = a.city || a.town || a.village || a.municipality || "";
+    return { name: p.name || String(p.display_name || "").split(",")[0], address: [a.road && (a.road + (a.house_number ? " " + a.house_number : "")), city].filter(Boolean).join(", "),
+      city, url: x.website || x["contact:website"] || x.url || "" };
+  }).filter(p => p.name) };
+}
+let acFound = [];
+// staat deze club al in de lijst? Vergelijkt de naam (zonder woorden als "padel" en "club" en zonder de plaats) en de website
+const CLUB_WORDS = new Set(["padel", "padelclub", "padelcentrum", "club", "de", "het", "van", "the", "tv", "tennisvereniging", "tennis", "sport", "sports", "racket", "en", "and", "nl", "bv"]);
+const clubKey = c => { const city = norm(c.city || "").trim(); return norm(c.name || "").split(/[^a-z0-9]+/).filter(w => w && !CLUB_WORDS.has(w) && w !== city); };
+const clubUrlKey = u => { try { const x = new URL(u); return /google\./.test(x.hostname) ? "" : x.hostname.replace(/^www\./, "") + x.pathname.replace(/\/+$/, ""); } catch (e) { return ""; } };
+function findDupClub(c, incHidden) {
+  const a = clubKey(c), full = norm(c.name || "").replace(/[^a-z0-9]/g, ""), u = clubUrlKey(c.url || "");
+  return (incHidden ? everyClub() : allClubs()).find(x => {
+    if (u && clubUrlKey(x.url) === u) return true;
+    if (full && norm(x.name).replace(/[^a-z0-9]/g, "") === full) return true;
+    const b = clubKey(x); if (!a.length || !b.length) return false;
+    return a.every(w => b.includes(w)) || b.every(w => a.includes(w));
+  }) || null;
+}
+$("acSearchForm").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("acQuery").value.trim(); if (q.length < 2) return;
+  $("acResults").innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`; $("acSource").textContent = "";
+  try {
+    const res = await searchPlaces(q); acFound = res.list;
+    $("acSource").textContent = t("cl.src", { src: res.src });
+    $("acResults").innerHTML = acFound.length ? acFound.map((p, k) => { const d = findDupClub(p); return `<div class="sres"><span><b>${esc(p.name)}</b><small>${esc(p.address)}</small></span>${d ? `<span class="sdup">${esc(t("cl.exists"))}</span>` : `<button type="button" class="primary" data-k="${k}">${esc(t("cl.pick"))}</button>`}</div>`; }).join("")
+      : `<p class="hint">${esc(t("cl.noneFound"))}</p>`;
+    $("acResults").querySelectorAll("button[data-k]").forEach(b => b.onclick = () => {
+      const p = acFound[+b.dataset.k];
+      $("acName").value = p.name.slice(0, 60); $("acCity").value = (p.city || "").slice(0, 40);
+      $("acUrl").value = /^https?:\/\//.test(p.url) ? p.url.replace(/^http:/, "https:").slice(0, 300) : "";
+      $("addClubForm").hidden = false; $("acResults").innerHTML = ""; $("acSource").textContent = "";
+      $("acName").focus();
+    });
+  } catch (err) { $("acResults").innerHTML = `<p class="hint">${esc(t("cl.searchFail"))}</p>`; }
+  $("addClubForm").hidden = false;
+};
+$("addClubForm").onsubmit = async e => {
+  e.preventDefault();
+  const name = $("acName").value.trim(), city = $("acCity").value.trim(), url = $("acUrl").value.trim();
+  if (!name) { $("acMsg").textContent = t("cl.invalidName"); return; }
+  let link = url.replace(/^http:/, "https:");
+  if (link && !/^https:\/\/[^\s]+\.[^\s]+$/.test(link)) { $("acMsg").textContent = t("cl.invalid"); return; }
+  if (!link) link = "https://www.google.com/search?q=" + encodeURIComponent(name + " " + city + " padel baan reserveren");
+  if (!cloud.user) return;
+  const dup = findDupClub({ name, city, url: link }, true);
+  if (dup && hiddenClubs.includes(dup.id)) { // stond in de lijst maar was weggehaald: terugzetten in plaats van dubbel toevoegen
+    setHidden(hiddenClubs.filter(x => x !== dup.id));
+    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
+    $("clubSearch").value = dup.name; renderBooking(); notice(t("cl.restored", { name: dup.name })); return;
+  }
+  if (dup) { $("acMsg").textContent = t("cl.dup", { name: dup.name }); return; }
+  try {
+    await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
+    $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
+    $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
+  } catch (err) { $("acMsg").textContent = t("cloud.saveFail", { msg: err.message }); }
+};
+
+// Na het boeken: terug in de app vragen of er geboekt is, en dan een geplande sessie met club en datum aanmaken.
+// (Een website kan niet zien wat er op de boekingssite gebeurt; daarom vraagt de app het bij terugkomst.)
+function startBooking(clubId) {
+  try { localStorage.setItem("padel-booking", JSON.stringify({ club: clubId, at: Date.now(), game: store.currentId || "" })); } catch (e) {}
+}
+function pendingBooking() {
+  try { const b = JSON.parse(localStorage.getItem("padel-booking") || "null"); return b && Date.now() - b.at < 3 * 3600e3 ? b : null; } catch (e) { return null; }
+}
+const pad2 = n => String(n).padStart(2, "0");
+function askBooking() {
+  const b = pendingBooking(); if (!b || !$("bookAsk").hidden || !cloud.user) return;
+  if (Date.now() - b.at < 4000) return; // net vertrokken, nog niet terug
+  const club = findClub(b.club); if (!club) return;
+  const games = allGames();
+  $("bookAskText").textContent = t("bk.ask", { name: club.name });
+  $("bkGame").innerHTML = `<option value="">${esc(t("bk.noGameOpt"))}</option>` + games.map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("")
+    + `<option value="__new">${esc(t("bk.newGame"))}</option>`;
+  const pick = games.find(g => g.id === b.game) || games.find(g => g.club === b.club);
+  $("bkGame").value = pick ? pick.id : "";
+  $("bkGameRow").hidden = false; $("bkNewHint").hidden = true;
+  const d = new Date(); d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+  $("bkDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  $("bkTime").value = `${pad2(Math.max(d.getHours(), 9))}:00`;
+  $("bkDur").value = "90";
+  $("bookAsk").hidden = false; $("bkDate").focus();
+}
+const closeBookAsk = () => { $("bookAsk").hidden = true; try { localStorage.removeItem("padel-booking"); } catch (e) {} };
+$("bkNo").onclick = closeBookAsk;
+$("bkClose").onclick = closeBookAsk;
+$("bkGame").onchange = () => { $("bkNewHint").hidden = $("bkGame").value !== "__new"; };
+let pendingPlan = null; // boeking die wacht op een nieuw spel
+$("bkYes").onclick = () => {
+  const b = pendingBooking(), club = b && findClub(b.club), id = $("bkGame").value;
+  if (!club || !$("bkDate").value) return;
+  const when = new Date($("bkDate").value + "T" + ($("bkTime").value || "20:00"));
+  if (isNaN(when)) return;
+  const dur = [60, 90, 120].includes(+$("bkDur").value) ? +$("bkDur").value : 90;
+  const entry = { id: rid(8), club: club.id, clubName: club.name, date: when.toISOString(), dur, by: cloud.user ? cloud.user.uid : "", byName: cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "" };
+  closeBookAsk();
+  if (id === "__new") { // nieuw spel: eerst aanmaken, daarna de boeking erin zetten
+    pendingPlan = entry;
+    showNewGame();
+    $("ngName").value = ""; $("ngPlanHint").hidden = false;
+    $("ngPlanHint").textContent = t("bk.ngHint", { name: club.name, when: whenText(entry.date, entry.dur) });
+    setTimeout(() => $("ngName").focus(), 50);
+    return;
+  }
+  if (!id) { // geen spel: in je eigen planning
+    myPlans = [...myPlans, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+    saveMyPlans(); go("start"); render();
+    notice(t("bk.done", { name: club.name, when: whenText(entry.date, entry.dur) }));
+    return;
+  }
+  if (store.currentId !== id) openGame(id);
+  mutate(x => {
+    const keep = Array.isArray(x.planned) ? x.planned : [];
+    x.planned = [...keep, entry].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  });
+  go("stand");
+  notice(t("bk.done", { name: club.name, when: whenText(entry.date, entry.dur) }));
+};
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(askBooking, 300); });
+window.addEventListener("focus", () => setTimeout(askBooking, 300));
+// datum en tijd, met eindtijd als de padelduur bekend is ("do 18 dec 19:00–20:30")
+const whenText = (iso, dur) => {
+  const d = new Date(iso); if (isNaN(d)) return "";
+  const hm = x => x.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short" }) + " " + hm(d) + (dur ? "–" + hm(new Date(d.getTime() + dur * 60e3)) : "");
+};
+// Eigen planning (zonder spel): ingelogd in plans/<uid>, anders alleen op dit apparaat
+let myPlans = [];
+try { myPlans = JSON.parse(localStorage.getItem("padel-plans") || "[]"); } catch (e) { myPlans = []; }
+const planRef = uid => cloud.db.collection("plans").doc(uid);
+async function loadMyPlans() {
+  if (!cloud.user) return;
+  try {
+    const d = await planRef(cloud.user.uid).get(), online = d.exists ? (d.data().list || []) : [];
+    if (d.exists && Array.isArray(d.data().hiddenClubs)) { hiddenClubs = d.data().hiddenClubs; saveHiddenLocal(); renderBooking(); }
+    const ids = new Set(online.map(p => p.id)), local = myPlans.filter(p => !ids.has(p.id)); // lokaal ingeplande boekingen meenemen
+    myPlans = [...online, ...local].sort((p, q) => String(p.date).localeCompare(String(q.date)));
+    if (local.length) saveMyPlans();
+  } catch (e) {}
+  renderMyPlans();
+}
+function saveMyPlans() {
+  myPlans = myPlans.slice(0, 50);
+  try { localStorage.setItem("padel-plans", JSON.stringify(myPlans)); } catch (e) {}
+  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+  renderMyPlans();
+}
+function renderMyPlans() {
+  const list = myPlans, box = $("myPlanned");
+  box.hidden = !cloud.user || !list.length;
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
+  box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
+}
+
+// geplande sessies tonen (stand en sessies) en weghalen
+// de eerste ingeplande sessie die al begonnen is of binnen 12 uur begint; die wordt gesloten met de volgende opgeslagen stand
+function openFirst(list) {
+  return [...list].sort((p, q) => String(p.date).localeCompare(String(q.date))).find(p => new Date(p.date).getTime() < Date.now() + 12 * 3600e3) || null;
+}
+function renderPlanned(g) {
+  const list = (Array.isArray(g.planned) ? g.planned : []).slice().sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
+  const del = p => canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : "";
+  const by = p => p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : "";
+  const box = $("standPlanned"); box.hidden = !list.length;
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}${by(p)}</small></span>${del(p)}</li>`).join("");
+  const mb = $("matchPlanned"); mb.hidden = !list.length;
+  mb.querySelector("ul").innerHTML = list.map(p => {
+    const started = new Date(p.date).getTime() < Date.now();
+    return `<li class="opencard"><div class="ohead"><span class="obadge">${esc(t("os.open"))}</span>${del(p)}</div>
+      <b>${esc(p.clubName || p.club)}</b><span class="owhen">${esc(whenText(p.date, p.dur))}${by(p)}</span>
+      <small>${esc(t(started ? "os.waiting" : "os.planned"))}</small></li>`;
+  }).join("");
+  [box, mb].forEach(b => b.querySelectorAll(".pdel").forEach(x => x.onclick = () => mutate(y => { y.planned = (y.planned || []).filter(p => p.id !== x.dataset.id); })));
+}
+
+// ---------- Spelers zoeken en volgen ----------
+// Iedere geregistreerde speler is standaard vindbaar: met zijn naam in directory/<uid> en (als hash) zijn e-mailadres
+// in emails/<hash>. Wie dat niet wil, zet het uit bij Instellingen › Privacy; die keuze staat in plans/<uid> (noSearch).
+const dirRef = uid => cloud.db.collection("directory").doc(uid);
+const folRef = uid => cloud.db.collection("follows").doc(uid);
+const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Zoekcodes bij een naam: het begin van elk woord (vanaf 2 letters) en elk stukje van 3 letters,
+// zodat je een speler ook vindt als je 3 letters uit het midden van zijn naam typt ("ich" vindt Michel).
+function nameTokens(name) {
+  const words = norm(name).split(/[^a-z0-9]+/).filter(Boolean), pre = new Set(), tri = new Set();
+  words.forEach(w => {
+    for (let k = 2; k <= Math.min(w.length, 12); k++) pre.add(w.slice(0, k));
+    for (let i = 0; i + 3 <= Math.min(w.length, 20); i++) tri.add(w.slice(i, i + 3));
+  });
+  return [...new Set([...pre, ...tri])].slice(0, 80);
+}
+cloud.follows = [];
+async function loadSocial() {
+  const u = cloud.user; if (!u) return;
+  try {
+    const d = await dirRef(u.uid).get(); cloud.findable = d.exists; cloud.searchName = d.exists ? d.data().name : "";
+    // oudere vermelding zonder de 3-letterstukjes: bijwerken, dan vinden anderen je ook op een deel van je naam
+    if (d.exists && cloud.searchName && JSON.stringify(d.data().tokens || []) !== JSON.stringify(nameTokens(cloud.searchName)))
+      dirRef(u.uid).set({ name: cloud.searchName, tokens: nameTokens(cloud.searchName), updated: Date.now() }).catch(() => {});
+  } catch (e) { cloud.findable = false; }
+  try { const p = await planRef(u.uid).get(); cloud.optOut = p.exists && p.data().noSearch === true; } catch (e) { cloud.optOut = false; }
+  if (!cloud.findable && !cloud.optOut && (u.displayName || u.email)) { cloud.findable = true; await saveFindable(); }
+  try { const d = await folRef(u.uid).get(); cloud.follows = d.exists ? (d.data().list || []) : []; } catch (e) { cloud.follows = []; }
+  renderSocial();
+}
+function renderSocial() {
+  if (!cloud.user) return;
+  $("findable").checked = !!cloud.findable;
+  $("searchNameRow").hidden = !cloud.findable;
+  if (document.activeElement !== $("searchName")) $("searchName").value = cloud.searchName || cloud.user.displayName || "";
+  $("followList").innerHTML = cloud.follows.length ? cloud.follows.map(f => `<a class="mate" href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>`).join("")
+    : `<p class="hint">${esc(t("fol.none"))}</p>`;
+}
+async function saveFindable() {
+  const u = cloud.user; if (!u) return;
+  const name = ($("searchName").value || cloud.searchName || u.displayName || (u.email || "").split("@")[0] || "").trim().slice(0, 40);
+  try {
+    if (cloud.findable && name) { await dirRef(u.uid).set({ name, tokens: nameTokens(name), updated: Date.now() }); cloud.searchName = name; }
+    else await dirRef(u.uid).delete();
+    await syncEmailLookup(cloud.findable && !!name, name);
+  } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  cloud.pubKey = null; publishProfile(); renderSocial();
+}
+$("findable").onchange = () => {
+  cloud.findable = $("findable").checked; cloud.optOut = !cloud.findable; saveFindable();
+  if (cloud.user) planRef(cloud.user.uid).set({ noSearch: cloud.optOut }, { merge: true }).catch(() => {});
+};
+$("searchName").onchange = () => { if (cloud.findable) saveFindable(); };
+async function toggleFollow(uid, name) {
+  const me = cloud.user; if (!me || uid === me.uid) return;
+  const has = cloud.follows.some(f => f.uid === uid);
+  cloud.follows = has ? cloud.follows.filter(f => f.uid !== uid) : [...cloud.follows, { uid, name: String(name || "").slice(0, 40) }].slice(0, 200);
+  renderSocial(); runSearch(true);
+  try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
+  catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+}
+// Zoeken via contacten: wie vindbaar is, staat (alleen als hash van zijn e-mailadres) in emails/<sha256>.
+// Zo kan iemand die je e-mailadres al kent je vinden, zonder dat e-mailadressen leesbaar in de database staan.
+const emailRef = h => cloud.db.collection("emails").doc(h);
+async function sha256(txt) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const mailKey = e => sha256(String(e || "").trim().toLowerCase());
+// Zoeken op e-mailadres bestaat niet meer: de app bewaart geen code van je e-mailadres meer
+// en ruimt een eventuele oude code van jezelf op.
+async function syncEmailLookup() {
+  const u = cloud.user; if (!u || !u.email) return;
+  try { await emailRef(await mailKey(u.email)).delete(); } catch (e) {}
+}
+// Vrienden uitnodigen: een bericht met een link naar de startpagina van de app (daar kun je inloggen of uitproberen)
+function inviteText() {
+  const name = (cloud.user && (cloud.user.displayName || "").split(" ")[0]) || "";
+  return t("sh.msg", { name, link: location.origin + location.pathname + "#start" });
+}
+$("shareWa").onclick = e => { e.currentTarget.href = "https://wa.me/?text=" + encodeURIComponent(inviteText()); };
+$("shareOther").hidden = !navigator.share;
+$("shareOther").onclick = () => { navigator.share({ text: inviteText() }).catch(() => {}); };
+
+let searchTimer = null, lastQ = "";
+async function runSearch(again) {
+  const q = norm($("playerSearch").value).trim();
+  if (!again && q === lastQ) return; lastQ = q;
+  const box = $("searchResults");
+  if (q.length < 2 || !cloud.user) { box.innerHTML = ""; return; }
+  const words = q.split(/[^a-z0-9]+/).filter(Boolean), first = words[0] || q;
+  // begin van een woord, of (vanaf 3 letters) een stukje uit het midden van de naam
+  const keys = [...new Set([first.slice(0, 12), ...(first.length >= 3 ? [first.slice(0, 3)] : [])])];
+  let rows = [];
+  try {
+    const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", keys).limit(50).get();
+    rows = qs.docs.map(d => ({ uid: d.id, name: d.data().name })).filter(r => r.uid !== cloud.user.uid && words.every(w => norm(r.name).includes(w)));
+  } catch (e) { box.innerHTML = `<p class="hint">${esc(t("srch.fail"))}</p>`; return; }
+  if (norm($("playerSearch").value).trim() !== q) return;
+  box.innerHTML = rows.length ? rows.map(r => {
+    const on = cloud.follows.some(f => f.uid === r.uid);
+    return `<div class="sres"><a href="#speler-${esc(r.uid)}">${esc(r.name)}</a><button type="button" class="${on ? "" : "primary"}" data-uid="${esc(r.uid)}" data-name="${esc(r.name)}">${esc(t(on ? "fol.following" : "fol.follow"))}</button></div>`;
+  }).join("") : `<p class="hint">${esc(t("srch.none"))}</p>`;
+  box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = () => toggleFollow(b.dataset.uid, b.dataset.name));
+}
+$("playerSearch").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(false), 300); };
 
 // ---------- Profielen van medespelers ----------
 // Elke speler zet een samenvatting van zijn eigen resultaten in profiles/<uid>. Alleen medespelers
@@ -522,8 +1377,10 @@ function buildProfile() {
     });
   });
   recent.sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  return { name: u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden, peers: [...peers].sort(),
-    stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8) };
+  return { name: (cloud.findable && cloud.searchName) || u.displayName || (u.email || "").split("@")[0] || "?", hidden: !!cloud.profileHidden,
+    public: !!cloud.findable, peers: [...peers].sort(),
+    stats: { p: st.p, gp: st.gp, w: st.w, l: st.l }, games: games.sort((a, b) => a.pos - b.pos), recent: recent.slice(0, 8),
+    over: statsOf(myTimeline()) };
 }
 function schedulePublish() {
   if (!cloud.user || !cloud.profileLoaded) return;
@@ -563,7 +1420,7 @@ function renderMates() {
   $("profVisible").checked = !cloud.profileHidden;
 }
 async function renderPlayer(uid) {
-  const m = mates().find(x => x.uid === uid), fallback = m ? m.name : "";
+  const m = mates().find(x => x.uid === uid) || cloud.follows.find(x => x.uid === uid), fallback = m ? m.name : "";
   $("plName").textContent = fallback; $("plAvatar").textContent = fallback.charAt(0).toUpperCase();
   $("plBody").hidden = true; $("plMsg").textContent = t("pl.loading");
   if (!cloud.user) return;
@@ -582,6 +1439,12 @@ async function renderPlayer(uid) {
   const day = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }); };
   $("plRecent").innerHTML = (p.recent || []).length ? p.recent.map(x => `<li><span>${esc(t("pl.vs", { duo: x.duo, opp: x.opp }))}<small>${esc(day(x.date))} · ${esc(x.game)}</small></span><span class="res ${x.res}">${esc(t("pl." + x.res))} ${esc(x.sc)}</span></li>`).join("")
     : `<li>${esc(t("pl.none"))}</li>`;
+  const fb = $("plFollow"), on = cloud.follows.some(f => f.uid === uid);
+  fb.hidden = !p.public || uid === cloud.user.uid;
+  fb.textContent = t(on ? "fol.following" : "fol.follow"); fb.className = on ? "" : "primary";
+  fb.onclick = async () => { await toggleFollow(uid, p.name); renderPlayer(uid); };
+  $("plStatsBox").hidden = !(p.over && p.over.trend && p.over.trend.length);
+  $("plStats").innerHTML = p.over ? statsHtml(p.over) : ""; if (p.over) wireChart($("plStats"), p.over.trend);
   $("plMsg").textContent = p.updated ? t("pl.updated", { d: day(p.updated) }) : "";
   $("plBody").hidden = false;
 }
@@ -595,20 +1458,24 @@ function renderGames() {
   $("gameList").innerHTML = list.length ? list.map(x => `<div class="gwrap" data-id="${esc(x.id)}"><div class="grow"><button type="button" class="gitem${g && x.id === g.id ? " cur" : ""}" data-id="${esc(x.id)}">
       <span class="gn">${esc(x.name)}</span><span class="gcount">${esc(nn(x.sessions.length, "n.session", "n.sessions")).replace(/^(\d+)/, "<b>$1</b>")}</span>
       <span class="gp">${esc(t("games.players", { n: x.players.length, names: x.players.map(p => p.name).join(", ") }))}</span><span class="badge${x.cloud ? " on" : " warn"}">${esc(badge(x))}</span></button>${isOwn(x) ? `<button type="button" class="trash gdel" aria-label="${esc(t("trash", { name: x.name }))}">${TRASH}</button>` : ""}</div>
-      <div class="gask" hidden><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
+      <div class="gacts"><button type="button" data-act="edit">${esc(t("tools.players"))}</button>${x.cloud ? `<button type="button" data-act="share">${esc(t("ga.share"))}</button>` : ""}</div>
+      <div class="gask" hidden><button type="button" class="mclose gx" aria-label="${esc(t("nt.close"))}">×</button><span>${esc(t("del.warn", { name: x.name, n: nn(x.sessions.length, "n.session", "n.sessions") }))}</span><span class="gbtns"><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></span></div></div>`).join("")
     : `<p class="hint">${esc(t(cloud.user ? "games.emptyIn" : "games.emptyOut"))}</p>`;
   $("gameList").querySelectorAll(".gitem").forEach(b => b.onclick = () => openGame(b.dataset.id));
+  $("gameList").querySelectorAll(".gacts button").forEach(b => b.onclick = () => gameAction(b.closest(".gwrap").dataset.id, b.dataset.act));
   $("gameList").querySelectorAll(".gwrap").forEach(w => {
     const del = w.querySelector(".gdel"); if (!del) return;
     const ask = w.querySelector(".gask");
     del.onclick = () => { ask.hidden = !ask.hidden; };
     w.querySelector(".no").onclick = () => { ask.hidden = true; };
+    w.querySelector(".gx").onclick = () => { ask.hidden = true; };
     w.querySelector(".yes").onclick = async () => {
       const x = store.games[w.dataset.id] || (temp && temp.id === w.dataset.id ? temp : null);
       if (x) await deleteGame(x, m => notice(m));
     };
   });
   $("ngMeRow").hidden = !cloud.user;
+  $("ngBookRow").hidden = !cloud.user;
   $("ngSaveInfo").textContent = cloud.user ? t("ng.savedOnline") : t("ng.loginWarn");
   $("ngSaveInfo").classList.toggle("warn", !cloud.user);
   $("ngSubmit").textContent = t(cloud.user ? "ng.start" : "ng.startUnsaved");
@@ -678,16 +1545,26 @@ function ngRefresh(reset) {
   me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = opts.some(o => String(o.value) === was) ? was : "0";
 }
+// optioneel: bij welke padelclub dit spel hoort (wordt voorgesteld bij Sessie opslaan)
+function ngClubOptions() {
+  const sel = $("ngClub"), cur = sel.value;
+  sel.innerHTML = `<option value="">${esc(t("ng.clubNone"))}</option>` + allClubs().slice().sort((a, b) => a.name.localeCompare(b.name))
+    .map(c => `<option value="${esc(c.id)}"${c.id === cur ? " selected" : ""}>${esc(c.name)}${c.city ? " · " + esc(c.city) : ""}</option>`).join("");
+}
 function showNewGame() {
   go("spellen");
   const fresh = !ngInputs().length;
   if (fresh) for (let i = 0; i < 4; i++) ngAddInput(false);
   $("newGame").hidden = false; $("newGameBtn").hidden = true; $("ngMsg").textContent = ""; ngRefresh(fresh);
+  ngClubOptions(); loadClubs();
   setTimeout(() => $("newGame").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
 }
 $("ngAddPlayer").onclick = () => ngAddInput(true);
 $("newGameBtn").onclick = () => { showNewGame(); $("ngName").focus(); };
-$("ngCancel").onclick = () => { $("newGame").hidden = true; $("newGameBtn").hidden = false; go("start"); window.scrollTo({ top: 0 }); };
+$("ngCancel").onclick = () => {
+  // geannuleerd terwijl er een boeking wachtte: die gaat naar je eigen planning, zodat hij niet verloren gaat
+  if (pendingPlan) { myPlans = [...myPlans, pendingPlan]; pendingPlan = null; saveMyPlans(); $("ngPlanHint").hidden = true; }
+  $("newGame").hidden = true; $("newGameBtn").hidden = false; go("start"); window.scrollTo({ top: 0 }); };
 $("newGame").addEventListener("submit", async e => {
   e.preventDefault();
   const raw = ngInputs().map(x => x.value.trim());
@@ -700,13 +1577,19 @@ $("newGame").addEventListener("submit", async e => {
   if (new Set(keep.map(x => x.n.toLowerCase())).size < keep.length) { $("ngMsg").textContent = t("err.unique"); return; }
   const pos = i => keep.findIndex(x => x.i === i);
   const meRaw = cloud.user ? +$("ngMe").value : null;
+  const bookAfter = $("ngBook").checked && !!cloud.user;
+  const club = findClub($("ngClub").value);
   const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
+  if (club) { g.club = club.id; g.clubName = club.name; }
   if (cloud.user) {
     try { await putOnline(g); }
     catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
   } else temp = g;
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
+  $("ngPlanHint").hidden = true;
   openGame(g.id);
+  if (bookAfter && !pendingPlan) { $("clubSearch").value = club ? club.name : ""; go("clubs"); renderBooking(); notice(t("ng.bookNext", { name: g.name })); return; }
+  if (pendingPlan) { const p = pendingPlan; pendingPlan = null; mutate(x => { x.planned = [...(Array.isArray(x.planned) ? x.planned : []), p]; }); go("stand"); notice(t("bk.done", { name: p.clubName, when: whenText(p.date, p.dur) })); }
 });
 
 // ---------- Stand ----------
@@ -715,9 +1598,13 @@ function render() {
   route();
   document.title = g && GAME_VIEWS[currentView()] ? g.name + " · Padel Games" : t("doc.title");
   renderStart();
+  renderMyPlans();
+  renderInstall();
+  renderBooking();
   renderGames();
   renderMenu(g);
   if (!g) return;
+  padelState(g.live);
   const L = g.live, sc = L.scores, inPlay = playing(g), P = g.players.filter(p => inPlay.includes(p.id));
   const bench = g.players.filter(p => !inPlay.includes(p.id));
   $("benched").hidden = !bench.length;
@@ -768,7 +1655,11 @@ function render() {
       // naam blijft leesbaar (mag over twee regels); een onzichtbare keuzelijst ligt erover
       head = `${i === 1 ? `<span class="tpick">${esc(t("stand.opponent"))}</span>` : ""}<div class="tpickwrap"><div class="tname">${esc(tname(g, i))} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(i === 1 ? t("stand.opponent") : t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
     }
-    d.innerHTML = `${head}<div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${esc(lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games"))}</div><div class="ctrl"><button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: tname(g, i) }))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: tname(g, i) }))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
+    const pm = padelMode(g), k = i ? "b" : "a";
+    const score = pm ? ptLabel(g, i) : tot[i];
+    const tag = pm ? t("pd.sub", { g: L.set[k], s: setsWon(L, i), t: tot[i] })
+      : lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games");
+    d.innerHTML = `${head}<div class="tscore" aria-live="polite">${score}</div><div class="tag">${esc(tag)}</div><div class="ctrl${pm ? " one" : ""}">${pm ? "" : `<button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: tname(g, i) }))}" ${tot[i] === 0 || L.locked ? "disabled" : ""}>−</button>`}<button class="plus" type="button" aria-label="${esc(t(pm ? "aria.point" : "aria.plus", { name: tname(g, i) }))}" ${L.locked ? "disabled" : ""}>+</button></div>`;
     const sel = d.querySelector(".duosel");
     if (sel) sel.onchange = () => {
       const key = sel.value;
@@ -779,12 +1670,8 @@ function render() {
       });
     };
     // een game voor het duo telt ook voor beide spelers van dat duo
-    d.querySelector(".plus").onclick = () => mutate(x => {
-      if (x.live.locked) return;
-      x.live.teamScores[i]++; x.live.history.push("team:" + i);
-      x.live.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; });
-    });
-    d.querySelector(".minus").onclick = () => mutate(x => {
+    d.querySelector(".plus").onclick = () => duoPlus(i);
+    if (d.querySelector(".minus")) d.querySelector(".minus").onclick = () => mutate(x => {
       if (x.live.locked || !(x.live.teamScores[i] > 0)) return;
       x.live.teamScores[i]--; const k = x.live.history.lastIndexOf("team:" + i); if (k > -1) x.live.history.splice(k, 1);
       x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
@@ -794,6 +1681,12 @@ function render() {
   });
 
   $("undo").disabled = L.history.length === 0;
+  renderScoring(g, canPick);
+  renderPlanned(g);
+
+  const lastS = g.sessions[0];
+  $("shareLast").hidden = !(lastS && isFresh(g) && Date.now() - new Date(lastS.date).getTime() < 3 * 3600e3);
+  renderPlayMode(g);
   saveRefresh(g);
   renderRank(g);
   renderArchive(g);
@@ -908,6 +1801,12 @@ function winnersOf(g, s) {
   const ps = inS.map(p => Number(s.scores[p.id]) || 0), pTop = Math.max(0, ...ps);
   return pTop > 0 ? inS.filter((p, i) => ps[i] === pTop).map(p => p.name) : [];
 }
+const LOCK_MS = 48 * 3600e3;
+// Alle sessies van vóór deze regel (16 dec 2026, 23:35) staan meteen vast; nieuwere 48 uur na het opslaan.
+const LOCK_BEFORE = Date.parse("2026-12-16T22:35:00Z");
+// hoeveel sessies achteraan de lijst (de oudste) al vaststaan
+const lockedTail = list => { let n = 0; for (let k = list.length - 1; k >= 0 && sessionLocked(list[k]); k--) n++; return n; };
+const sessionLocked = s => { const d = new Date(s && s.date).getTime(); return isNaN(d) || d < LOCK_BEFORE || Date.now() - d > LOCK_MS; };
 function renderArchive(g) {
   const a = $("archive"); a.innerHTML = "";
   const n = g.sessions.length;
@@ -922,31 +1821,36 @@ function renderArchive(g) {
     const sp = g.players.filter(p => s.duos.some(x => x.members.includes(p.id)));
     const r = matchResult(s);
     const el = document.createElement("div"); el.className = "past";
-    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${own ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
-      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>
+    // na 48 uur staat een sessie vast: niet meer bewerken of verwijderen
+    const locked = sessionLocked(s), canEdit = own && !locked;
+    el.innerHTML = `<div class="head"><div class="date">${esc(day)}<span>${esc(time)}</span></div>${locked ? `<span class="lockd" title="${esc(t("m.lockedTip"))}">🔒 ${esc(t("m.locked"))}</span>` : ""}${canEdit ? `<span class="acts"><button class="del edit" type="button">${esc(t("m.edit"))}</button><button class="del remove" type="button">${esc(t("m.delete"))}</button></span>` : ""}</div>
+      <div class="winner"><span class="res">${esc(r === -1 ? t("m.draw") : t("m.wins", { name: sname(g, s, r) }))}</span> · ${esc(t("m.most", { names: winP }))}</div>${Array.isArray(s.sets) && s.sets.length ? `<div class="msets">${esc(t("pd.sets", { list: setsText(s.sets) }))}</div>` : ""}${s.club ? `<div class="msets">${esc(t("bk.at", { name: s.club }))}</div>` : ""}
       <div class="row teamrow"><span class="rl">${esc(t("m.duos"))}</span><span>${esc(sname(g, s, 0))} <b>${Number(s.teamScores[0]) || 0}</b> – <b>${Number(s.teamScores[1]) || 0}</b> ${esc(sname(g, s, 1))}</span></div>
       <div class="row"><span class="rl">${esc(t("m.indiv"))}</span>${sp.map(p => `<span>${esc(p.name)} <b>${Number(s.scores[p.id]) || 0}</b></span>`).join("")}</div>
       <div class="ask" hidden><span>${esc(t("m.askDelete"))}</span><button class="no" type="button">${esc(t("cancel"))}</button><button class="danger yes" type="button">${esc(t("m.delete"))}</button></div>
       <div class="editform" hidden>
         <div class="egrid">${[0, 1].map(i => `<label>${esc(sname(g, s, i))}<input type="number" min="0" inputmode="numeric" data-t="${i}" value="${Number(s.teamScores[i]) || 0}"></label>`).join("")}</div>
         <div class="egrid">${sp.map(p => `<label>${esc(p.name)}<input type="number" min="0" inputmode="numeric" data-p="${esc(p.id)}" value="${Number(s.scores[p.id]) || 0}"></label>`).join("")}</div>
+        <label class="eclub">${esc(t("sc.label"))}<select class="eclubsel"></select></label>
         <div class="ebar"><button class="ecancel" type="button">${esc(t("cancel"))}</button><button class="esave" type="button">${esc(t("save"))}</button></div>
       </div>`;
     a.appendChild(el);
-    if (!own) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
+    if (!canEdit) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
-    el.querySelector(".yes").onclick = () => isOwn(current()) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
-    el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; const f = form.querySelector("input"); if (f) f.focus(); };
+    el.querySelector(".yes").onclick = () => isOwn(current()) && !sessionLocked(s) && mutate(x => { const i = x.sessions.findIndex(y => y.id === s.id); if (i > -1) x.sessions.splice(i, 1); });
+    el.querySelector(".edit").onclick = () => { ask.hidden = true; form.hidden = false; clubOptions(form.querySelector(".eclubsel"), s.club || ""); loadClubs(); const f = form.querySelector("input"); if (f) f.focus(); };
     el.querySelector(".ecancel").onclick = () => render();
     el.querySelector(".esave").onclick = () => {
       const val = i => Math.max(0, parseInt(i.value, 10) || 0);
       const ts = {}, ps = {};
       form.querySelectorAll("input[data-t]").forEach(i => { ts[i.dataset.t] = val(i); });
       form.querySelectorAll("input[data-p]").forEach(i => { ps[i.dataset.p] = val(i); });
-      if (isOwn(current())) mutate(x => {
+      const club = form.querySelector(".eclubsel").value;
+      if (isOwn(current()) && !sessionLocked(s)) mutate(x => {
         const tt = x.sessions.find(y => y.id === s.id); if (!tt) return;
+        if (club) tt.club = club; else delete tt.club;
         Object.entries(ts).forEach(([k, v]) => tt.teamScores[+k] = v);
         Object.entries(ps).forEach(([k, v]) => tt.scores[k] = v);
       });
@@ -954,17 +1858,42 @@ function renderArchive(g) {
   });
 }
 
+// ---------- Mijn spellen: spelers aanpassen, delen en baan boeken per spel ----------
+function selectGame(id) {
+  if (!(store.games[id] || (temp && temp.id === id))) return false;
+  if (store.currentId !== id) {
+    if (typeof saveDisarm === "function") saveDisarm();
+    store.currentId = id; saveLocal(); watchCurrent();
+  }
+  return true;
+}
+function openGameEdit(mode) {
+  const g = current(); if (!g) return;
+  const own = isOwn(g);
+  $("gameEditTitle").textContent = g.name;
+  $("gameEdit").hidden = false; $("editMsg").textContent = "";
+  $("renameForm").hidden = mode !== "edit"; $("shareLink").hidden = true;
+  $("shareInfo").hidden = mode !== "share";
+  $("shareInfo").textContent = g.cloud
+    ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
+    : t("share.temp");
+  setTimeout(() => $("gameEdit").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+}
+function closeGameEdit() { $("gameEdit").hidden = true; $("renameForm").hidden = true; $("shareLink").hidden = true; }
+$("gameEditClose").onclick = closeGameEdit;
+function gameAction(id, act) {
+  if (!selectGame(id)) return;
+  if (act === "edit") { openGameEdit("edit"); openRename(); }
+  else if (act === "share") { openGameEdit("share"); shareGame(); }
+}
+
 // ---------- Menu: dit spel ----------
 function renderMenu(g) {
   if (!g) return;
   $("thisGameTitle").textContent = g.name;
-  $("shareBtn").hidden = !g.cloud;
   $("saveBtn").hidden = !!g.cloud;
   const own = !g.cloud || (!!cloud.user && g.owner === cloud.user.uid);
   $("deleteGame").hidden = !own;
-  $("shareInfo").textContent = g.cloud
-    ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
-    : t("share.temp");
 }
 
 // Spelers en duo's aanpassen; nieuwe spelers toevoegen en weer weghalen
@@ -976,7 +1905,7 @@ function rnRelabel() {
   });
 }
 function rnAddInput(name, pid, focus) {
-  const n = rnInputs().length; if (n >= MAX_PLAYERS) { $("toolMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
+  const n = rnInputs().length; if (n >= MAX_PLAYERS) { $("editMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
   const inp = playerRow($("rnPlayers"), { label: pid ? t("ng.player", { n: n + 1 }) : t("rn.newPlayer"), value: name, pid, trash: !pid, onInput: () => rnRefresh(), onTrash: () => { rnRelabel(); rnRefresh(); } });
   if (focus) { rnRefresh(); inp.focus(); }
 }
@@ -992,7 +1921,7 @@ function rnRefresh(want) {
   me.innerHTML = `<option value="">${esc(t("rn.nobody"))}</option>` + opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = [...me.options].some(o => o.value === was) ? was : "";
 }
-$("renameBtn").onclick = () => {
+function openRename() {
   const g = current(); if (!g) return;
   $("rnName").value = g.name; $("rnPlayers").innerHTML = "";
   g.players.forEach(p => rnAddInput(p.name, p.id, false));
@@ -1001,22 +1930,22 @@ $("renameBtn").onclick = () => {
   const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
   rnRefresh([...inTeams, ...rest]);
   const me = myPid(g); $("rnMeRow").hidden = !cloud.user; $("rnMe").value = me ? String(idx(me)) : "";
-  $("renameForm").hidden = false; $("toolMsg").textContent = "";
-};
+  $("renameForm").hidden = false; $("editMsg").textContent = "";
+}
 $("rnAdd").onclick = () => rnAddInput("", "", true);
-$("rnCancel").onclick = () => { $("renameForm").hidden = true; };
+$("rnCancel").onclick = () => { $("renameForm").hidden = true; closeGameEdit(); };
 $("renameForm").addEventListener("submit", e => {
   e.preventDefault();
   const g = current(); if (!g) return;
   const rows = rnInputs().map((x, i) => ({ i, pid: x.dataset.pid, name: x.value.trim() }));
-  if (rows.some(r => r.pid && !r.name)) { $("toolMsg").textContent = t("err.existingName"); return; }
+  if (rows.some(r => r.pid && !r.name)) { $("editMsg").textContent = t("err.existingName"); return; }
   const named = rows.filter(r => r.name);
-  if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("toolMsg").textContent = t("err.unique"); return; }
+  if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("editMsg").textContent = t("err.unique"); return; }
   const duoIdx = readDuos($("rnDuos")).map(p => p.map(Number));
   const picks = duoIdx.flat();
-  if (picks.some(i => !rows[i] || !rows[i].name)) { $("toolMsg").textContent = t("err.names"); return; }
-  if (new Set(picks).size < picks.length) { $("toolMsg").textContent = t("err.oneDuo"); return; }
-  if (duoIdx.length < 2) { $("toolMsg").textContent = t("err.twoDuos"); return; }
+  if (picks.some(i => !rows[i] || !rows[i].name)) { $("editMsg").textContent = t("err.names"); return; }
+  if (new Set(picks).size < picks.length) { $("editMsg").textContent = t("err.oneDuo"); return; }
+  if (duoIdx.length < 2) { $("editMsg").textContent = t("err.twoDuos"); return; }
   const name = $("rnName").value.trim(), meSel = $("rnMe").value, uid = cloud.user && cloud.user.uid;
   const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
   mutate(x => {
@@ -1038,7 +1967,8 @@ $("renameForm").addEventListener("submit", e => {
     }
   });
   $("renameForm").hidden = true;
-  $("toolMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
+  $("editMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
+  if (current()) $("gameEditTitle").textContent = current().name;
 });
 
 // Oud spel met een lange, willekeurige id: de maker krijgt bij delen een nieuwe, leesbare id.
@@ -1059,17 +1989,18 @@ async function shortenId(g) {
   saveLocal(); watchCurrent(); render();
   return store.games[id];
 }
-$("shareBtn").onclick = async () => {
+async function shareGame() {
   let g = current(); if (!g || !g.cloud) return;
   if (!niceId(g.id) && isOwn(g)) {
-    try { g = await shortenId(g); } catch (e) { $("toolMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
+    try { g = await shortenId(g); } catch (e) { $("editMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
   }
   const url = location.origin + location.pathname + "#spel/" + g.id;
   const box = $("shareLink"); box.value = url; box.hidden = false;
-  const done = () => { $("toolMsg").textContent = t("share.copied"); };
-  const fail = () => { box.focus(); box.select(); $("toolMsg").textContent = t("share.copyFail"); };
+  const done = () => { box.hidden = true; $("editMsg").textContent = t("share.copied"); notice(t("share.copied")); };
+  const fail = () => { box.focus(); box.select(); $("editMsg").textContent = t("share.copyFail"); };
   try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
-};
+}
+
 (() => {
   const btn = $("deleteGame"); let on = false, tm = null;
   btn.onclick = async () => {
@@ -1099,34 +2030,152 @@ async function deleteGame(g, fail) {
   return true;
 }
 
-// ---------- Knoppen van de stand ----------
-$("undo").onclick = () => mutate(x => {
-  if (x.live.locked) return;
-  const n = x.live.history.pop();
-  if (n && n.startsWith("team:")) {
-    const i = +n.slice(5);
-    if (x.live.teamScores[i] > 0) x.live.teamScores[i]--;
-    x.live.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
+
+// ---------- Telling kiezen, sets, wisselvoorstel ----------
+function renderScoring(g, canPick) {
+  const L = g.live, fresh = isFresh(g) && !L.sets.length && !(L.set.a || L.set.b);
+  $("scoreModeBox").hidden = true;
+  $("modeGames").checked = !padelMode(g); $("modePadel").checked = padelMode(g);
+  $("modeGames").disabled = $("modePadel").disabled = !fresh;
+  $("goldenRow").hidden = !padelMode(g);
+  $("golden").checked = g.golden !== false; $("golden").disabled = !fresh;
+  $("modeHint").hidden = true;
+  const st = padelMode(g) ? setsText(L.sets, L.set) : "";
+  $("setsLine").hidden = !st;
+  $("setsLine").textContent = st ? (isTiebreak(L) ? t("pd.tb") + " · " : "") + t("pd.sets", { list: st }) : "";
+  // eerlijke wissel: welke twee duo's speelden het minst tegen elkaar?
+  let tip = null;
+  if (canPick) {
+    const cnt = {}, last = {}, pk = (a, b) => [a, b].sort().join("|");
+    g.sessions.forEach((s, n) => { const k = pk(duoKey(s.duos[0]), duoKey(s.duos[1])); cnt[k] = (cnt[k] || 0) + 1; if (!(k in last)) last[k] = n; });
+    for (let a = 0; a < g.teams.length; a++) for (let b = a + 1; b < g.teams.length; b++) {
+      const k = pk(duoKey(g.teams[a]), duoKey(g.teams[b])), c = cnt[k] || 0, r = k in last ? last[k] : 1e9;
+      if (!tip || c < tip.c || (c === tip.c && r > tip.r)) tip = { a: g.teams[a], b: g.teams[b], c, r };
+    }
+    const cur = pk(duoKey(L.duos[0]), duoKey(L.duos[1]));
+    if (tip && pk(duoKey(tip.a), duoKey(tip.b)) === cur) tip = null;
   }
-  else if (n && x.live.scores[n] > 0) x.live.scores[n]--;
+  $("rotBox").hidden = !tip;
+  if (tip) {
+    $("rotText").textContent = t("rot.hint", { a: duoName(g, tip.a), b: duoName(g, tip.b) });
+    $("rotUse").onclick = () => mutate(x => { if (!isFresh(x)) return; x.live.duos = [clone(tip.a), clone(tip.b)]; });
+  }
+}
+document.querySelectorAll('input[name="scoreMode"]').forEach(r => r.onchange = () => {
+  const v = r.value; mutate(x => { if (!isFresh(x)) return; x.scoring = v; padelState(x.live); x.live.pts = { a: 0, b: 0 }; x.live.set = { a: 0, b: 0 }; x.live.sets = []; });
 });
-function newSession() {
+$("golden").onchange = () => { const v = $("golden").checked; mutate(x => { if (isFresh(x)) x.golden = v; }); };
+
+// ---------- Spelmodus: twee grote vlakken om te tikken ----------
+function renderPlayMode(g) {
+  if ($("playMode").hidden || !g) return;
+  const L = g.live, pm = padelMode(g);
+  [0, 1].forEach(i => {
+    const b = $("pm" + i), k = i ? "b" : "a";
+    b.querySelector(".pm-name").textContent = tname(g, i);
+    b.querySelector(".pm-score").textContent = pm ? ptLabel(g, i) : L.teamScores[i];
+    b.querySelector(".pm-sub").textContent = pm ? t("pd.sub", { g: L.set[k], s: setsWon(L, i), t: L.teamScores[i] }) : t("pm.tapGame");
+  });
+  $("pmSets").textContent = pm ? setsText(L.sets, L.set) : "";
+  $("pmUndo").disabled = L.history.length === 0;
+}
+function openPlayMode() {
+  $("playMode").hidden = false; document.body.classList.add("noscroll");
+  const el = document.documentElement;
+  try { if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().catch(() => {}); } catch (e) {}
+  renderPlayMode(current()); syncWake();
+}
+function closePlayMode() {
+  $("playMode").hidden = true; document.body.classList.remove("noscroll");
+  try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {}); } catch (e) {}
+  syncWake();
+}
+$("playBtn").onclick = openPlayMode;
+$("pmClose").onclick = closePlayMode;
+$("pm0").onclick = () => duoPlus(0);
+$("pm1").onclick = () => duoPlus(1);
+$("pmUndo").onclick = () => { mutate(undoLast); vibrate(); };
+
+// ---------- Uitslag delen als afbeelding ----------
+function resultImage(g, s) {
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1080;
+  const x = c.getContext("2d"), F = "'Barlow Condensed','Arial Narrow',sans-serif", B = "Barlow,system-ui,sans-serif";
+  const rr = (X, Y, w, h, r) => { x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w, Y, X + w, Y + h, r); x.arcTo(X + w, Y + h, X, Y + h, r); x.arcTo(X, Y + h, X, Y, r); x.arcTo(X, Y, X + w, Y, r); x.closePath(); };
+  x.fillStyle = "#1f6f63"; x.fillRect(0, 0, 1080, 1080);
+  x.fillStyle = "#d9e93a"; x.beginPath(); x.arc(940, 140, 64, 0, 2 * Math.PI); x.fill();
+  x.fillStyle = "#fff"; x.font = `800 64px ${F}`; x.fillText("PADEL GAMES", 80, 140);
+  const d = new Date(s.date);
+  x.font = `600 40px ${B}`; x.globalAlpha = .85;
+  x.fillText(g.name + (isNaN(d) ? "" : " · " + d.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" })), 80, 205);
+  x.globalAlpha = 1;
+  const r = matchResult(s), sc = s.teamScores.some(v => v > 0) ? s.teamScores : s.duos.map(dd => dd.members.reduce((n, pid) => n + (Number(s.scores[pid]) || 0), 0));
+  const fit = (txt, max, size) => { let z = size; do { x.font = `800 ${z}px ${F}`; z -= 4; } while (x.measureText(txt).width > max && z > 30); };
+  [0, 1].forEach(i => {
+    const y0 = 330 + i * 290, win = r === i, nm = duoName(g, s.duos[i]).toUpperCase();
+    x.fillStyle = win ? "rgba(217,233,58,.18)" : "rgba(255,255,255,.08)"; rr(60, y0, 960, 250, 28); x.fill();
+    x.fillStyle = "#fff"; fit(nm, 620, 72); x.fillText(nm, 110, y0 + 110);
+    x.font = `600 36px ${B}`; x.globalAlpha = .85; x.fillText(win ? t("img.win") : r === -1 ? t("m.draw") : "", 110, y0 + 175); x.globalAlpha = 1;
+    x.fillStyle = win ? "#d9e93a" : "#fff"; x.font = `800 190px ${F}`; x.textAlign = "right"; x.fillText(String(sc[i]), 960, y0 + 195); x.textAlign = "left";
+  });
+  x.fillStyle = "#fff"; x.font = `600 38px ${B}`;
+  if (Array.isArray(s.sets) && s.sets.length) x.fillText(t("pd.sets", { list: setsText(s.sets) }), 80, 960);
+  x.globalAlpha = .7; x.font = `600 30px ${B}`; x.fillText("mdrobalo.github.io/Padel-score", 80, 1020); x.globalAlpha = 1;
+  return c;
+}
+async function shareResult(g, s) {
+  try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) {}
+  const c = resultImage(g, s);
+  const blob = await new Promise(res => c.toBlob(res, "image/png"));
+  const file = new File([blob], "padel-uitslag.png", { type: "image/png" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: g.name }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "padel-uitslag.png";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$("shareLast").onclick = () => { const g = current(); if (g && g.sessions[0]) shareResult(g, g.sessions[0]); };
+
+// ---------- Knoppen van de stand ----------
+$("undo").onclick = () => mutate(undoLast);
+function newSession(pickedClub) {
   const g0 = current();
   const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
+  // eigen planning (zonder spel) vooraf bepalen: de functie hieronder kan twee keer draaien (lokaal en online)
+  const mine = had ? openFirst(myPlans) : null;
+  let usedPlan = null;
   mutate(x => {
     const L = x.live;
     const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
-    if (any) x.sessions.unshift({ id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] });
+    if (any) {
+      const s = { id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] };
+      if (padelMode(x)) { const all = [...L.sets]; if (L.set.a || L.set.b) all.push({ ...L.set }); if (all.length) s.sets = all; }
+      if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
+      // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
+      const plan = openFirst(Array.isArray(x.planned) ? x.planned : []);
+      if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
+      else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
+      else if (pickedClub) s.club = pickedClub;
+      x.sessions.unshift(s);
+    }
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
+    L.pts = { a: 0, b: 0 }; L.set = { a: 0, b: 0 }; L.sets = [];
   });
+  if (usedPlan) { myPlans = myPlans.filter(p => p.id !== usedPlan); saveMyPlans(); }
   notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
 }
 // Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op.
 // De vraag blijft staan tot je opslaat; scoor je ondertussen nog, dan wordt de getoonde eindstand bijgewerkt.
 let saveArmed = false;
 const hasScore = g => !!g && (g.live.teamScores.some(v => v > 0) || g.players.some(p => g.live.scores[p.id] > 0));
-function saveDisarm() { saveArmed = false; $("reset").textContent = t("stand.save"); $("saveMsg").textContent = ""; }
+function saveDisarm() { saveArmed = false; $("reset").textContent = t("stand.save"); $("saveMsg").textContent = ""; $("saveClubRow").hidden = true; }
+// keuzelijst met clubs (optioneel) voor een sessie zonder geboekte baan; ook gebruikt bij achteraf bewerken
+function clubOptions(sel, cur) {
+  const names = [...new Set([...allClubs().map(c => c.name), ...allGames().flatMap(x => x.sessions.map(y => y.club)).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  if (cur && !names.includes(cur)) names.unshift(cur);
+  sel.innerHTML = `<option value="">${esc(t("sc.none"))}</option>` + names.map(n => `<option${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
+}
+const hasPlan = g => !!(openFirst(Array.isArray(g.planned) ? g.planned : []) || openFirst(myPlans));
 function saveRefresh(g) {
   if (!saveArmed) return;
   if (!hasScore(g)) { saveDisarm(); return; }
@@ -1136,8 +2185,13 @@ function saveRefresh(g) {
 $("reset").onclick = () => {
   const g = current(); if (!g) return;
   if (!hasScore(g)) { saveDisarm(); notice(t("saved.nothing")); return; }
-  if (!saveArmed) { saveArmed = true; saveRefresh(g); return; }
-  saveDisarm(); newSession(); window.scrollTo({ top: 0, behavior: "smooth" });
+  if (!saveArmed) {
+    saveArmed = true; saveRefresh(g);
+    if (!hasPlan(g)) { const gc = g.clubName || (findClub(g.club) || {}).name || ""; clubOptions($("saveClub"), gc); $("saveClubRow").hidden = false; loadClubs(); }
+    return;
+  }
+  const club = $("saveClubRow").hidden ? "" : $("saveClub").value;
+  saveDisarm(); newSession(club); window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
 // ---------- Gegevens overzetten ----------
