@@ -107,7 +107,8 @@ const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && 
 
 // ---------- Padeltelling (optioneel): punten, games en sets ----------
 // Velden zijn alleen aanvullingen (scoring, golden, live.pts/set/sets), zodat oudere versies van de app blijven werken.
-const padelMode = g => g.scoring === "padel";
+// De padeltelling (15-30-40, sets) is uitgezet: de app telt alleen games. De code blijft staan voor later.
+const padelMode = g => false;
 function padelState(L) {
   const two = o => ({ a: Number((o || {}).a) || 0, b: Number((o || {}).b) || 0 });
   L.pts = two(L.pts); L.set = two(L.set);
@@ -2042,11 +2043,12 @@ async function deleteGame(g, fail) {
 // ---------- Telling kiezen, sets, wisselvoorstel ----------
 function renderScoring(g, canPick) {
   const L = g.live, fresh = isFresh(g) && !L.sets.length && !(L.set.a || L.set.b);
+  $("scoreModeBox").hidden = true;
   $("modeGames").checked = !padelMode(g); $("modePadel").checked = padelMode(g);
   $("modeGames").disabled = $("modePadel").disabled = !fresh;
   $("goldenRow").hidden = !padelMode(g);
   $("golden").checked = g.golden !== false; $("golden").disabled = !fresh;
-  $("modeHint").hidden = fresh;
+  $("modeHint").hidden = true;
   const st = padelMode(g) ? setsText(L.sets, L.set) : "";
   $("setsLine").hidden = !st;
   $("setsLine").textContent = st ? (isTiebreak(L) ? t("pd.tb") + " · " : "") + t("pd.sets", { list: st }) : "";
