@@ -58,7 +58,10 @@ service cloud.firestore {
 
     // Foutmeldingen van de app: ingelogde gebruikers mogen er een toevoegen (beperkte velden en lengte),
     // niemand kan ze via de app lezen of wijzigen. Bekijken doe je in de Firebase-console.
+    // Foutmeldingen en inlogproblemen: iedere ingelogde gebruiker mag ze melden; alleen de beheerder mag ze lezen
+    // en oude meldingen (ouder dan 90 dagen) opruimen.
     match /errors/{id} {
+      allow read, delete: if isAdmin();
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['msg', 'stack', 'url', 'ua', 'v', 'at'])
         && request.resource.data.msg is string && request.resource.data.msg.size() <= 400

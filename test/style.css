@@ -550,3 +550,4 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .wabtn{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;padding:13px 16px;border-radius:12px;background:#25D366;color:#073b1d;font-weight:800;text-decoration:none}
 .wabtn svg{width:22px;height:22px}.wabtn:hover{filter:brightness(1.05)}
 #shareOther{display:block;margin:4px auto 0}
+.asub{margin:12px 0 4px;font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}

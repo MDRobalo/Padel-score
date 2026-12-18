@@ -211,6 +211,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-18c", items: ["wn.adm2", "wn.priv2"] },
   { id: "2026-12-18b", items: ["wn.inv2"] },
   { id: "2026-12-17n", items: ["wn.n1", "wn.n2", "wn.n3", "wn.n4"] },
   { id: "2026-12-17m", items: ["wn.m1", "wn.m2", "wn.m3", "wn.m4"] },
@@ -419,10 +420,25 @@ async function renderAdmin() {
       <span class="acount"><b>${Number(u.logins) || 0}</b> ${esc(t("adm.loginsShort"))} · <b>${Number(u.visits) || 0}</b> ${esc(t("adm.visitsShort"))}</span></div>
     <small>${esc(t("adm.lastVisit"))}: ${esc(when(u.lastVisit))} · ${esc(t("adm.lastLogin"))}: ${esc(when(u.lastLogin))}</small>
     <small>${esc(t("adm.since", { d: u.firstLogin ? new Date(u.firstLogin).toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" }) : "–" }))} · ${esc(t(u.platform === "app" ? "adm.app" : "adm.browser"))}</small></li>`).join("");
+  // problemen afgelopen 7 dagen (inlogproblemen en andere fouten), gegroepeerd per melding
+  // fouten ouder dan 90 dagen opruimen (zoals in de privacyverklaring staat)
+  cloud.db.collection("errors").where("at", "<", now - 90 * DAY).limit(100).get().then(q => q.docs.forEach(d => d.ref.delete().catch(() => {}))).catch(() => {});
+  let errs = [], errFail = false;
+  try { errs = (await cloud.db.collection("errors").where("at", ">=", now - 7 * DAY).limit(300).get()).docs.map(d => d.data()); } catch (e) { errFail = true; }
+  const dev = ua => /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : t("adm.computer");
+  const group = list => { const m = new Map(); list.forEach(e => { const k = String(e.msg).slice(0, 90); const g = m.get(k) || { msg: k, n: 0, last: 0, devs: new Set() }; g.n++; g.last = Math.max(g.last, e.at || 0); g.devs.add(dev(e.ua || "")); m.set(k, g); }); return [...m.values()].sort((a, b) => b.n - a.n).slice(0, 6); };
+  const loginErrs = errs.filter(e => String(e.msg).startsWith("login: ")), appErrs = errs.filter(e => !String(e.msg).startsWith("login: "));
+  const LOGIN_CODES = { popup_failed_to_open: "adm.lp.blocked", "auth/popup-blocked": "adm.lp.blocked", popup_closed: "adm.lp.closed", "auth/popup-closed-by-user": "adm.lp.closed",
+    "auth/network-request-failed": "adm.lp.network", "auth/unauthorized-domain": "adm.lp.domain", "auth/internal-error": "adm.lp.internal", unknown: "adm.lp.unknown" };
+  const label = m => { const c = m.replace(/^login: /, ""); return LOGIN_CODES[c] ? t(LOGIN_CODES[c]) + " (" + c + ")" : c; };
+  const gl = list => list.length ? `<ul class="alist">${group(list).map(g => `<li><div class="auser"><b>${esc(label(g.msg))}</b><span class="acount"><b>${g.n}</b>×</span></div><small>${esc(t("adm.lastSeen"))}: ${esc(when(g.last))} · ${esc([...g.devs].join(", "))}</small></li>`).join("")}</ul>` : `<p class="hint">${esc(t("adm.noProblems"))}</p>`;
+  const problems = errFail ? `<p class="hint warnmsg">${esc(t("adm.errFail"))}</p>`
+    : `<h4 class="asub">${esc(t("adm.loginProblems"))} (${loginErrs.length})</h4>${gl(loginErrs)}<h4 class="asub">${esc(t("adm.appErrors"))} (${appErrs.length})</h4>${gl(appErrs)}`;
   box.innerHTML = `<div class="atiles">${tiles.map(([n, k]) => `<div class="atile"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("")}</div>
     <div class="setsec"><h3>${esc(t("adm.chart"))}</h3>
       <svg class="achart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("adm.chart"))}">${grid}${bars}${xl}</svg>
       ${hasDays ? "" : `<p class="hint">${esc(t("adm.chartFrom"))}</p>`}</div>
+    <div class="setsec"><h3>${esc(t("adm.problems"))}</h3>${problems}</div>
     <div class="setsec"><h3>${esc(t("adm.list"))}</h3><ul class="alist">${rows}</ul></div>
     <button type="button" class="adminreload" id="adminReload">${esc(t("adm.reload"))}</button>`;
   $("adminReload").onclick = renderAdmin;
@@ -452,8 +468,25 @@ async function trackLogin() {
     try { await ref.set(data); } catch (e) { delete data.days; await ref.set(data); }
   } catch (e) {}
 }
+// Inlogproblemen kunnen pas na inloggen naar Firebase (alleen ingelogde gebruikers mogen schrijven):
+// daarom eerst op dit apparaat bewaren en bij de volgende geslaagde login doorsturen.
+const LP_KEY = LKEY + "-inlogproblemen";
+function queueLoginProblem(msg, err) {
+  try {
+    const list = JSON.parse(localStorage.getItem(LP_KEY) || "[]");
+    list.push({ msg: "login: " + ((err && (err.code || err.type)) || msg).toString().slice(0, 120), at: Date.now() });
+    localStorage.setItem(LP_KEY, JSON.stringify(list.slice(-10)));
+  } catch (e) {}
+}
+function flushLoginProblems() {
+  let list = []; try { list = JSON.parse(localStorage.getItem(LP_KEY) || "[]"); localStorage.removeItem(LP_KEY); } catch (e) {}
+  list.forEach(p => cloud.db.collection("errors").add({
+    msg: String(p.msg).slice(0, 400), stack: "", url: location.pathname, ua: navigator.userAgent.slice(0, 200), v: APP_VERSION, at: Number(p.at) || Date.now(),
+  }).catch(() => {}));
+}
 function loginTrouble(msg, err) {
   if (cloud.user) return;
+  queueLoginProblem(msg, err);
   cloud.loginFailed = msg; notice(msg); renderAccount();
   try { console.warn("login", err); } catch (e) {}
 }
@@ -521,6 +554,7 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
+  if (cloud.user) flushLoginProblems();
   try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
   // privacyverklaring is voorlopig alleen zichtbaar voor de beheerder (de maker van de app)
   $("privLink").hidden = !isAdmin();
@@ -1280,12 +1314,11 @@ async function sha256(txt) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 const mailKey = e => sha256(String(e || "").trim().toLowerCase());
-async function syncEmailLookup(on, name) {
+// Zoeken op e-mailadres bestaat niet meer: de app bewaart geen code van je e-mailadres meer
+// en ruimt een eventuele oude code van jezelf op.
+async function syncEmailLookup() {
   const u = cloud.user; if (!u || !u.email) return;
-  try {
-    const h = await mailKey(u.email);
-    if (on) await emailRef(h).set({ uid: u.uid, name: String(name || "").slice(0, 40) }); else await emailRef(h).delete();
-  } catch (e) {}
+  try { await emailRef(await mailKey(u.email)).delete(); } catch (e) {}
 }
 // Vrienden uitnodigen: een bericht met een link naar de startpagina van de app (daar kun je inloggen of uitproberen)
 function inviteText() {
