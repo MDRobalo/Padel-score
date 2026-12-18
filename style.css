@@ -551,3 +551,6 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .wabtn svg{width:22px;height:22px}.wabtn:hover{filter:brightness(1.05)}
 #shareOther{display:block;margin:4px auto 0}
 .asub{margin:12px 0 4px;font-size:.85rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.ssform{margin:10px 0 14px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}.ssform h3{margin:0 0 4px}
+.ssform .sheet-btns{margin-top:12px}.ssform .hint{margin:0 0 10px}
+.oacts{display:flex;align-items:center;gap:6px}.oedit{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:6px 12px;font-weight:600;cursor:pointer}

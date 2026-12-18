@@ -36,6 +36,8 @@ const slug = s => (String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const gameId = name => { const a = "abcdefghjkmnpqrstuvwxyz23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(4)).forEach(x => s += a[x % a.length]); return slug(name) + "-" + s; };
 const niceId = id => /^[a-z0-9-]{1,30}-[a-z0-9]{4}$/.test(id);
 const isOwn = g => !!g && (!g.cloud || (!!cloud.user && g.owner === cloud.user.uid));
+// iedereen die het spel heeft (eigenaar of medespeler) mag scoren en een sessie starten
+const canEditGame = g => !!g;
 const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(n)).forEach(x => s += a[x % a.length]); return s; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const LKEY = "padel-games-v2";
@@ -177,7 +179,7 @@ const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur &&
 
 // ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
 // Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
-const APP_VERSION = "2026-12-18";
+const APP_VERSION = "2026-12-18b";
 let errCount = 0;
 function reportError(msg, stack) {
   try {
@@ -212,6 +214,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "main-2026-12-18b", items: ["wn.ss1"] },
   { id: "main-2026-12-18", items: ["wn.main1", "wn.main2", "wn.main3", "wn.main4", "wn.main5", "wn.main6", "wn.main7", "wn.main8"] },
 ]
 const WN_KEY = LKEY + "-build-gezien";
@@ -1211,29 +1214,69 @@ function saveMyPlans() {
 function renderMyPlans() {
   const list = myPlans, box = $("myPlanned");
   box.hidden = !cloud.user || !list.length;
-  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(planLabel(p))}</b><small>${esc(whenText(p.date, p.dur))}</small></span><button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button></li>`).join("");
   box.querySelectorAll(".pdel").forEach(b => b.onclick = () => { myPlans = myPlans.filter(p => p.id !== b.dataset.id); saveMyPlans(); });
 }
 
+// ---------- Sessie starten vanuit Sessies: optioneel met padelclub, datum, tijd en duur ----------
+// zonder entry: nieuwe sessie; met entry: een open sessie bewerken (kan tot de stand is opgeslagen)
+let ssEditId = "";
+function openSsForm(entry) {
+  const g = current(); if (!g) return;
+  ssEditId = entry ? entry.id : "";
+  let d = entry ? new Date(entry.date) : new Date(Date.now() + 15 * 60e3);
+  if (!entry) d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0);
+  $("ssDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  $("ssTime").value = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  $("ssDur").value = String(entry && [60, 90, 120].includes(+entry.dur) ? entry.dur : 90); $("ssMsg").textContent = "";
+  $("ssForm").querySelector("h3").textContent = t(entry ? "ss.editTitle" : "ss.title");
+  $("ssForm").querySelector("button[type=submit]").textContent = t(entry ? "ss.save" : "ss.go");
+  const gc = entry ? (entry.clubName || "") : (g.clubName || (findClub(g.club) || {}).name || "");
+  $("ssClub").innerHTML = `<option value="">${esc(t("ss.noClubOpt"))}</option>` + allClubs().slice().sort((a, b) => a.name.localeCompare(b.name))
+    .map(c => `<option value="${esc(c.id)}"${c.name === gc ? " selected" : ""}>${esc(c.name)}${c.city ? " · " + esc(c.city) : ""}</option>`).join("");
+  $("ssForm").hidden = false; $("ssBtn").hidden = true; loadClubs();
+  $("ssForm").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("ssBtn").onclick = () => openSsForm();
+$("ssCancel").onclick = () => { $("ssForm").hidden = true; ssEditId = ""; render(); };
+$("ssForm").onsubmit = e => {
+  e.preventDefault();
+  const g = current(); if (!g || !canEditGame(g)) return;
+  const when = new Date($("ssDate").value + "T" + ($("ssTime").value || "20:00"));
+  if (!$("ssDate").value || isNaN(when)) { $("ssMsg").textContent = t("ss.needDate"); return; }
+  const club = findClub($("ssClub").value), dur = [60, 90, 120].includes(+$("ssDur").value) ? +$("ssDur").value : 90;
+  const old = ssEditId && (g.planned || []).find(p => p.id === ssEditId);
+  const entry = { id: old ? old.id : rid(8), club: club ? club.id : "", clubName: club ? club.name : "", date: when.toISOString(), dur,
+    by: old ? old.by : (cloud.user ? cloud.user.uid : ""), byName: old ? old.byName : (cloud.user ? (cloud.user.displayName || "").split(" ")[0] : "") };
+  $("ssForm").hidden = true; ssEditId = "";
+  mutate(x => { x.planned = [...(Array.isArray(x.planned) ? x.planned : []).filter(p => planActive(p) && p.id !== entry.id), entry].sort((p, q) => String(p.date).localeCompare(String(q.date))); });
+  notice(t(old ? "ss.updated" : "ss.done", { name: planLabel(entry), when: whenText(entry.date, entry.dur) }));
+};
+
 // geplande sessies tonen (stand en sessies) en weghalen
 // de eerste ingeplande sessie die al begonnen is of binnen 12 uur begint; die wordt gesloten met de volgende opgeslagen stand
+// een open sessie vervalt 48 uur na de eindtijd (zelfde termijn als het vastzetten van opgeslagen sessies)
+const planActive = p => { const at = new Date(p.date).getTime(); return isNaN(at) || at + ((Number(p.dur) || 90) * 60e3) + LOCK_MS > Date.now(); };
+const planLabel = p => p.clubName || p.club || t("ss.noClub");
 function openFirst(list) {
-  return [...list].sort((p, q) => String(p.date).localeCompare(String(q.date))).find(p => new Date(p.date).getTime() < Date.now() + 12 * 3600e3) || null;
+  return [...list].filter(planActive).sort((p, q) => String(p.date).localeCompare(String(q.date))).find(p => new Date(p.date).getTime() < Date.now() + 12 * 3600e3) || null;
 }
 function renderPlanned(g) {
-  const list = (Array.isArray(g.planned) ? g.planned : []).slice().sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  const list = (Array.isArray(g.planned) ? g.planned : []).filter(planActive).sort((p, q) => String(p.date).localeCompare(String(q.date)));
+  $("ssBtn").hidden = !canEditGame(g) || !$("ssForm").hidden;
   const canDel = p => isOwn(g) || (cloud.user && p.by === cloud.user.uid) || !g.cloud;
   const del = p => canDel(p) ? `<button type="button" class="pdel" data-id="${esc(p.id)}" aria-label="${esc(t("bk.remove"))}">×</button>` : "";
   const by = p => p.byName ? " · " + esc(t("bk.by", { name: p.byName })) : "";
   const box = $("standPlanned"); box.hidden = !list.length;
-  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(p.clubName || p.club)}</b><small>${esc(whenText(p.date, p.dur))}${by(p)}</small></span>${del(p)}</li>`).join("");
+  box.querySelector("ul").innerHTML = list.map(p => `<li><span><b>${esc(planLabel(p))}</b><small>${esc(whenText(p.date, p.dur))}${by(p)}</small></span>${del(p)}</li>`).join("");
   const mb = $("matchPlanned"); mb.hidden = !list.length;
   mb.querySelector("ul").innerHTML = list.map(p => {
     const started = new Date(p.date).getTime() < Date.now();
-    return `<li class="opencard"><div class="ohead"><span class="obadge">${esc(t("os.open"))}</span>${del(p)}</div>
-      <b>${esc(p.clubName || p.club)}</b><span class="owhen">${esc(whenText(p.date, p.dur))}${by(p)}</span>
+    return `<li class="opencard"><div class="ohead"><span class="obadge">${esc(t("os.open"))}</span><span class="oacts"><button type="button" class="oedit" data-id="${esc(p.id)}">${esc(t("m.edit"))}</button>${del(p)}</span></div>
+      <b>${esc(planLabel(p))}</b><span class="owhen">${esc(whenText(p.date, p.dur))}${by(p)}</span>
       <small>${esc(t(started ? "os.waiting" : "os.planned"))}</small></li>`;
   }).join("");
+  mb.querySelectorAll(".oedit").forEach(x => x.onclick = () => openSsForm(list.find(p => p.id === x.dataset.id)));
   [box, mb].forEach(b => b.querySelectorAll(".pdel").forEach(x => x.onclick = () => mutate(y => { y.planned = (y.planned || []).filter(p => p.id !== x.dataset.id); })));
 }
 
@@ -2152,7 +2195,7 @@ function newSession(pickedClub) {
       if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
       // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
       const plan = openFirst(Array.isArray(x.planned) ? x.planned : []);
-      if (plan) { s.club = plan.clubName || plan.club; x.planned = x.planned.filter(p => p.id !== plan.id); }
+      if (plan) { s.club = plan.clubName || plan.club || pickedClub; if (!s.club) delete s.club; x.planned = x.planned.filter(p => p.id !== plan.id && planActive(p)); }
       else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
       else if (pickedClub) s.club = pickedClub;
       x.sessions.unshift(s);
@@ -2175,7 +2218,8 @@ function clubOptions(sel, cur) {
   if (cur && !names.includes(cur)) names.unshift(cur);
   sel.innerHTML = `<option value="">${esc(t("sc.none"))}</option>` + names.map(n => `<option${n === cur ? " selected" : ""}>${esc(n)}</option>`).join("");
 }
-const hasPlan = g => !!(openFirst(Array.isArray(g.planned) ? g.planned : []) || openFirst(myPlans));
+// staat er al een club vast via een open sessie of eigen planning? Dan hoeft de club bij opslaan niet gekozen te worden
+const hasPlan = g => { const p = openFirst(Array.isArray(g.planned) ? g.planned : []) || openFirst(myPlans); return !!(p && (p.clubName || p.club)); };
 function saveRefresh(g) {
   if (!saveArmed) return;
   if (!hasScore(g)) { saveDisarm(); return; }
