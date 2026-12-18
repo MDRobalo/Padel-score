@@ -28,6 +28,13 @@ footer{margin-top:36px;color:var(--muted);font-size:.9rem}
 </style>
 </head>
 <body>
+<script>
+// Voorlopig alleen zichtbaar voor de beheerder van de app (bijgehouden door de app op dit apparaat).
+(function () {
+  var ok = false; try { ok = localStorage.getItem("padel-test-v1-beheerder") === "1"; } catch (e) {}
+  if (!ok) { document.documentElement.style.display = "none"; location.replace("./#start"); }
+})();
+</script>
 <main class="wrap">
 <h1>Privacyverklaring</h1>
 <p class="meta">Padel Games · versie 16 december 2026</p>

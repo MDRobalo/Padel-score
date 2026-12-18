@@ -521,6 +521,9 @@ const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
   try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
+  // privacyverklaring is voorlopig alleen zichtbaar voor de beheerder (de maker van de app)
+  $("privLink").hidden = !isAdmin();
+  try { localStorage.setItem(LKEY + "-beheerder", isAdmin() ? "1" : "0"); } catch (e) {}
   renderAccount(); loadClubs();
   if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
   if (!cloud.user) {
