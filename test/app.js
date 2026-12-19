@@ -1675,13 +1675,14 @@ function playerRow(container, { label, value = "", pid = "", trash = false, onIn
 }
 // ---------- Suggesties bij spelersnamen: geregistreerde spelers die je volgt, je medespelers en spelers uit eerdere spellen ----------
 // Kies je een suggestie, dan wordt die speler aan zijn account gekoppeld (data-uid) en krijgt hij een uitnodiging voor het spel.
-// Suggesties: jijzelf, mensen die je volgt en je volgers.
+// Suggesties: jijzelf, mensen die je volgt, je volgers en je medespelers (spelers met een account uit eerdere spellen).
 function suggestPeople() {
   const u = cloud.user; if (!u) return [];
   const m = new Map();
   m.set(u.uid, { uid: u.uid, name: (cloud.searchName || (u.displayName || "").split(" ")[0] || (u.email || "").split("@")[0]).slice(0, 24), why: t("sg.me"), me: true });
   (cloud.follows || []).forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follow") }); });
   followers().forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follower") }); });
+  mates().forEach(x => { if (x.uid !== u.uid && !m.has(x.uid)) m.set(x.uid, { uid: x.uid, name: x.name, why: "" }); }); // medespelers, zonder label
   return [...m.values()];
 }
 function attachSuggest(row, inp) {
@@ -1696,7 +1697,7 @@ function attachSuggest(row, inp) {
     const q = norm(inp.value).trim(), used = new Set(ngInputs().filter(x => x !== inp).map(x => x.dataset.uid).filter(Boolean));
     const list = suggestPeople().filter(p => !used.has(p.uid) && (!q || norm(p.name).includes(q))).slice(0, 5);
     if (!list.length || (inp.dataset.uid && inp.value === inp.dataset.linkName)) { box.hidden = true; return; }
-    box.innerHTML = list.map(p => `<button type="button" data-uid="${esc(p.uid)}" data-name="${esc(p.name)}"><span class="avatar" aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span><b>${esc(p.name)}</b><small>${esc(p.why)}</small></button>`).join("");
+    box.innerHTML = list.map(p => `<button type="button" data-uid="${esc(p.uid)}" data-name="${esc(p.name)}"><span class="avatar" aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span><b>${esc(p.name)}</b>${p.why ? `<small>${esc(p.why)}</small>` : ""}</button>`).join("");
     box.querySelectorAll("button").forEach(b => b.onmousedown = e => {
       e.preventDefault(); inp.value = b.dataset.name.slice(0, 24); setLink(b.dataset.uid, inp.value); box.hidden = true;
       inp.dispatchEvent(new Event("input"));
