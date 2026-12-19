@@ -428,6 +428,7 @@ const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + St
 // Het formulier gaat naar FormSubmit: die mailt het verzoek naar de beheerder en stuurt de indiener meteen
 // een bevestiging met een kopie van het verzoek. Een kopie komt ook in Firebase (requests) voor de beheerpagina.
 const RQ_MIN = 10; // minimaal aantal tekens voor een verzoek
+const RQ_TO = "diasrobalo.m@gmail.com"; // waar verzoeken binnenkomen (zonder EmailJS)
 $("rqMsg").addEventListener("input", () => {
   const n = $("rqMsg").value.trim().length;
   $("rqCount").textContent = n < RQ_MIN ? t("rq.count", { n, min: RQ_MIN }) : "";
@@ -436,24 +437,50 @@ $("rqMsg").addEventListener("input", () => {
 function prepRequest() {
   const u = cloud.user;
   if (u) { if (!$("rqName").value) $("rqName").value = (u.displayName || "").slice(0, 60); if (!$("rqEmail").value) $("rqEmail").value = u.email || ""; }
-  $("rqStatus").textContent = "";
+  $("rqStatus").textContent = ""; $("rqDone").hidden = true;
 }
 $("rqForm").addEventListener("submit", async e => {
+  e.preventDefault();
   const name = $("rqName").value.trim(), email = $("rqEmail").value.trim(), msg = $("rqMsg").value.trim(), type = $("rqType").value;
   // per veld zeggen wat er mis is, en dat veld aanwijzen
   const bad = !name ? ["rqName", "rq.noName"] : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? ["rqEmail", "rq.badEmail"]
     : !msg ? ["rqMsg", "rq.noMsg"] : msg.length < RQ_MIN ? ["rqMsg", "rq.short"] : null;
   ["rqName", "rqEmail", "rqMsg"].forEach(id => $(id).classList.remove("bad"));
-  if (bad) { e.preventDefault(); $(bad[0]).classList.add("bad"); $(bad[0]).focus(); $("rqStatus").textContent = t(bad[1], { min: RQ_MIN, n: msg.length }); return; }
-  e.preventDefault();
-  $("rqSubject").value = t("rq.subject", { type, name });
-  $("rqAuto").value = t("rq.auto", { name: name.split(" ")[0], type, msg });
-  $("rqNext").value = location.origin + location.pathname + "?verzoek=verstuurd#faq";
-  $("rqVersion").value = APP_VERSION;
+  if (bad) { $(bad[0]).classList.add("bad"); $(bad[0]).focus(); $("rqStatus").textContent = t(bad[1], { min: RQ_MIN, n: msg.length }); return; }
+  const btn = $("rqForm").querySelector(".rqsend"); btn.disabled = true; $("rqStatus").textContent = t("rq.busy");
+  const reply = t("rq.auto", { name: name.split(" ")[0], type, msg }), subject = t("rq.subject", { type, name });
   if (cloud.user) {
     try { await cloud.db.collection("requests").add({ uid: cloud.user.uid, name: name.slice(0, 60), email: email.slice(0, 120), type: type.slice(0, 40), msg: msg.slice(0, 2000), at: Date.now() }); } catch (err) {}
   }
-  HTMLFormElement.prototype.submit.call($("rqForm"));
+  let autoSent = false;
+  try {
+    const ej = (window.PADEL_FIREBASE || {}).emailjs;
+    if (ej && ej.publicKey && ej.serviceId && ej.adminTemplate) {
+      // EmailJS: mail naar de beheerder en (met een tweede sjabloon) het automatische antwoord naar de indiener
+      const params = { naam: name, email, soort: type, bericht: msg, onderwerp: subject, antwoord: reply, app_versie: APP_VERSION };
+      const send = async tpl => {
+        const r = await fetch("https://api.emailjs.com/api/v1.0/email/send", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ service_id: ej.serviceId, template_id: tpl, user_id: ej.publicKey, template_params: params }) });
+        if (!r.ok) throw new Error((await r.text()) || r.status);
+      };
+      await send(ej.adminTemplate);
+      if (ej.replyTemplate) { await new Promise(r => setTimeout(r, 1100)); await send(ej.replyTemplate); autoSent = true; } // max 1 verzoek per seconde
+    } else {
+      // FormSubmit op de achtergrond, zonder 'ik ben geen robot' (dan stuurt FormSubmit geen automatisch antwoord)
+      const r = await fetch("https://formsubmit.co/ajax/" + RQ_TO, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ naam: name, email, soort: type, bericht: msg, app_versie: APP_VERSION, _subject: subject, _captcha: "false", _template: "table", _replyto: email }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || String(j.success) === "false") throw new Error(j.message || r.status);
+    }
+    $("rqMsg").value = ""; $("rqCount").textContent = "";
+    $("rqStatus").textContent = "";
+    $("rqDone").hidden = false;
+    $("rqDone").innerHTML = `<b>${esc(t("rq.doneTitle"))}</b><span>${esc(t(autoSent ? "rq.doneMail" : "rq.doneNoMail", { email }))}</span><span class="rqtext">${esc(msg)}</span>`;
+    $("rqDone").scrollIntoView({ behavior: "smooth", block: "center" });
+  } catch (err) {
+    $("rqStatus").textContent = t("rq.fail", { msg: String(err.message || err).slice(0, 160) });
+  }
+  btn.disabled = false;
 });
 if (/[?&]verzoek=verstuurd/.test(location.search)) {
   history.replaceState(null, "", location.pathname + location.hash);
