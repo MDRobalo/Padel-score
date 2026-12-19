@@ -573,3 +573,15 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .invcard .gbtns{display:flex;gap:8px}
 .invcard .gbtns button{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-weight:700;cursor:pointer}
 .invcard .gbtns .primary{background:var(--court);border-color:var(--court);color:#fff}
+.faqitem{border-bottom:1px solid var(--line);padding:4px 0}
+.faqitem summary{cursor:pointer;font-weight:700;padding:10px 0;list-style:none;display:flex;justify-content:space-between;gap:10px}
+.faqitem summary::-webkit-details-marker{display:none}
+.faqitem summary::after{content:"+";color:var(--court);font-size:1.3rem;line-height:1}
+.faqitem[open] summary::after{content:"–"}
+.faqitem p{margin:0 0 12px;color:var(--muted)}
+.rqform{display:flex;flex-direction:column;gap:10px}
+.rqform label>span:first-child{display:block;font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
+.rqform input[type=text],.rqform input[type=email],.rqform textarea{width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--fg);font:inherit}
+.rqform textarea{resize:vertical;min-height:110px}
+.rqsend{padding:14px;border-radius:12px;border:0;background:var(--court);color:#fff;font-weight:800;font-size:1rem;cursor:pointer}
+.rqtext{white-space:pre-wrap;color:var(--fg)!important}

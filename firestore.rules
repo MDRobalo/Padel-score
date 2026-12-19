@@ -148,6 +148,31 @@ service cloud.firestore {
         && uid() in get(/databases/$(database)/documents/games/$(request.resource.data.game)).data.members;
     }
 
+    // Melding "X volgt je": de volger maakt hem aan (en haalt hem weg bij ontvolgen); de ontvanger leest en sluit hem.
+    match /follownotes/{noteId} {
+      allow read, delete: if signedIn() && (resource.data.to == uid() || resource.data.from == uid());
+      allow create, update: if signedIn()
+        && request.resource.data.keys().hasOnly(['to', 'from', 'fromName', 'at'])
+        && request.resource.data.from == uid()
+        && request.resource.data.to is string && request.resource.data.to != uid() && request.resource.data.to.size() <= 128
+        && noteId == request.resource.data.to + '_' + uid()
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 60
+        && request.resource.data.at is number;
+    }
+
+    // Verzoeken via Vragen & hulp: iedere ingelogde gebruiker kan er een indienen; alleen de beheerder leest en verwijdert ze.
+    match /requests/{id} {
+      allow read, delete: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'email', 'type', 'msg', 'at'])
+        && request.resource.data.uid == uid()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.type is string && request.resource.data.type.size() <= 40
+        && request.resource.data.msg is string && request.resource.data.msg.size() <= 2000
+        && request.resource.data.at is number;
+    }
+
     match /follows/{userId} {
       allow read, write: if signedIn() && uid() == userId;
     }

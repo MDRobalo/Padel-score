@@ -103,6 +103,17 @@ const tname = (g, i) => duoName(g, g.live.duos[i]);
 const sname = (g, s, i) => duoName(g, s.duos[i]);
 const playing = g => g.live.duos.flatMap(d => d.members);
 const duoKey = d => [...d.members].sort().join("+");
+// ---------- Wie ben jij? Herkennen aan je naam en e-mailadres ----------
+// Je Google-naam, voornaam, zoeknaam, het begin van je e-mailadres en de namen die je eerder in spellen had.
+function myNames() {
+  const u = cloud.user; if (!u) return [];
+  const out = new Set(), add = v => { const n = norm(String(v || "")).trim(); if (n.length >= 2) out.add(n); };
+  add(u.displayName); add((u.displayName || "").split(" ")[0]); add(cloud.searchName);
+  const local = (u.email || "").split("@")[0]; add(local); add(local.split(/[._\-+0-9]/)[0]);
+  Object.values(store.games).forEach(g => (g.players || []).forEach(p => { if (p.uid === u.uid) { add(p.name); add(String(p.name).split(" ")[0]); } }));
+  return [...out];
+}
+const isMyName = name => { const n = norm(String(name || "")).trim(); if (!n) return false; const mine = myNames(); return mine.includes(n) || mine.includes(n.split(" ")[0]); };
 const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
 const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0))
   && !(g.live.pts && (g.live.pts.a || g.live.pts.b));
@@ -214,6 +225,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-19b", items: ["wn.id1", "wn.fn1", "wn.faq1"] },
   { id: "2026-12-19a", items: ["wn.inv3", "wn.inv4"] },
   { id: "2026-12-18g", items: ["wn.ss1"] },
   { id: "2026-12-18c", items: ["wn.adm2", "wn.priv2"] },
@@ -393,6 +405,32 @@ function initFastLogin(clientId) {
 // aantal bezoeken als ingelogde gebruiker, en wanneer voor het eerst en voor het laatst.
 const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 
+// ---------- Vragen & hulp: verzoek indienen ----------
+// Het formulier gaat naar FormSubmit: die mailt het verzoek naar de beheerder en stuurt de indiener meteen
+// een bevestiging met een kopie van het verzoek. Een kopie komt ook in Firebase (requests) voor de beheerpagina.
+function prepRequest() {
+  const u = cloud.user;
+  if (u) { if (!$("rqName").value) $("rqName").value = (u.displayName || "").slice(0, 60); if (!$("rqEmail").value) $("rqEmail").value = u.email || ""; }
+  $("rqStatus").textContent = "";
+}
+$("rqForm").addEventListener("submit", async e => {
+  const name = $("rqName").value.trim(), email = $("rqEmail").value.trim(), msg = $("rqMsg").value.trim(), type = $("rqType").value;
+  if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || msg.length < 5) { e.preventDefault(); $("rqStatus").textContent = t("rq.invalid"); return; }
+  e.preventDefault();
+  $("rqSubject").value = t("rq.subject", { type, name });
+  $("rqAuto").value = t("rq.auto", { name: name.split(" ")[0], type, msg });
+  $("rqNext").value = location.origin + location.pathname + "?verzoek=verstuurd#faq";
+  $("rqVersion").value = APP_VERSION;
+  if (cloud.user) {
+    try { await cloud.db.collection("requests").add({ uid: cloud.user.uid, name: name.slice(0, 60), email: email.slice(0, 120), type: type.slice(0, 40), msg: msg.slice(0, 2000), at: Date.now() }); } catch (err) {}
+  }
+  HTMLFormElement.prototype.submit.call($("rqForm"));
+});
+if (/[?&]verzoek=verstuurd/.test(location.search)) {
+  history.replaceState(null, "", location.pathname + location.hash);
+  setTimeout(() => notice(t("rq.done")), 600);
+}
+
 // ---------- Beheer: overzicht van gebruikers (alleen voor de maker) ----------
 async function renderAdmin() {
   const box = $("adminBody"); box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
@@ -426,6 +464,12 @@ async function renderAdmin() {
     <small>${esc(t("adm.lastVisit"))}: ${esc(when(u.lastVisit))} · ${esc(t("adm.lastLogin"))}: ${esc(when(u.lastLogin))}</small>
     <small>${esc(t("adm.since", { d: u.firstLogin ? new Date(u.firstLogin).toLocaleDateString(lc, { day: "numeric", month: "short", year: "numeric" }) : "–" }))} · ${esc(t(u.platform === "app" ? "adm.app" : "adm.browser"))}</small></li>`).join("");
   // problemen afgelopen 7 dagen (inlogproblemen en andere fouten), gegroepeerd per melding
+  // verzoeken (laatste 30)
+  let reqHtml;
+  try {
+    const rq = (await cloud.db.collection("requests").orderBy("at", "desc").limit(30).get()).docs.map(d => d.data());
+    reqHtml = rq.length ? `<ul class="alist">${rq.map(r => `<li><div class="auser"><b>${esc(r.type)} · ${esc(r.name)}</b><span class="acount">${esc(when(r.at))}</span></div><small>${esc(r.email)}</small><small class="rqtext">${esc(r.msg)}</small></li>`).join("")}</ul>` : `<p class="hint">${esc(t("adm.noRequests"))}</p>`;
+  } catch (e) { reqHtml = `<p class="hint warnmsg">${esc(t("adm.errFail"))}</p>`; }
   // fouten ouder dan 90 dagen opruimen (zoals in de privacyverklaring staat)
   cloud.db.collection("errors").where("at", "<", now - 90 * DAY).limit(100).get().then(q => q.docs.forEach(d => d.ref.delete().catch(() => {}))).catch(() => {});
   let errs = [], errFail = false;
@@ -443,6 +487,7 @@ async function renderAdmin() {
     <div class="setsec"><h3>${esc(t("adm.chart"))}</h3>
       <svg class="achart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t("adm.chart"))}">${grid}${bars}${xl}</svg>
       ${hasDays ? "" : `<p class="hint">${esc(t("adm.chartFrom"))}</p>`}</div>
+    <div class="setsec"><h3>${esc(t("adm.requests"))}</h3>${reqHtml}</div>
     <div class="setsec"><h3>${esc(t("adm.problems"))}</h3>${problems}</div>
     <div class="setsec"><h3>${esc(t("adm.list"))}</h3><ul class="alist">${rows}</ul></div>
     <button type="button" class="adminreload" id="adminReload">${esc(t("adm.reload"))}</button>`;
@@ -559,7 +604,7 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
-  if (cloud.user) setTimeout(loadInvites, 800); else { invites = []; renderInvites(); }
+  if (cloud.user) setTimeout(() => { loadInvites(); loadFollowNotes(); }, 800); else { invites = []; renderInvites(); followNotes = []; renderFollowNotes(); }
   if (cloud.user) flushLoginProblems();
   try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
   // privacyverklaring is voorlopig alleen zichtbaar voor de beheerder (de maker van de app)
@@ -741,11 +786,11 @@ function mutate(fn) {
 
 // ---------- Navigatie ----------
 const GAME_VIEWS = { stand: "board", sessies: "viewMatches", ranglijst: "viewRank" };
-const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", "beheer", ...Object.keys(GAME_VIEWS)];
+const ALL_VIEWS = ["start", "spellen", "statistieken", "clubs", "vrienden", "instellingen", "faq", "beheer", ...Object.keys(GAME_VIEWS)];
 // beheer: alleen voor de maker van de app (zelfde ID staat in de Firebase-regels)
 const ADMIN_UIDS = ["FEgElvIL86RqnxvSyQQ1ZDyJNwn2"];
 const isAdmin = () => !!(cloud.user && ADMIN_UIDS.includes(cloud.user.uid));
-const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden", "instellingen"]; // alleen voor ingelogde gebruikers
+const LOGIN_VIEWS = ["statistieken", "clubs", "vrienden", "instellingen", "faq"]; // alleen voor ingelogde gebruikers
 function currentView() {
   let h = location.hash.slice(1); if (h === "wedstrijden") h = "sessies";
   if (/^speler-[A-Za-z0-9_-]{1,128}$/.test(h)) return cloud.user ? "speler" : "start";
@@ -768,6 +813,8 @@ function route() {
   $("viewFriends").hidden = v !== "vrienden";
   $("viewStats").hidden = v !== "statistieken";
   $("viewSettings").hidden = v !== "instellingen";
+  const wasFaq = !$("viewFaq").hidden; $("viewFaq").hidden = v !== "faq";
+  if (v === "faq" && !wasFaq) prepRequest();
   const wasAdmin = !$("viewAdmin").hidden; $("viewAdmin").hidden = v !== "beheer";
   if (v === "beheer" && !wasAdmin) renderAdmin();
   document.querySelectorAll(".menulinks a[data-view]").forEach(a => {
@@ -1388,6 +1435,33 @@ async function toggleFollow(uid, name) {
   renderSocial(); runSearch(true);
   try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
   catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  // de ander krijgt een melding (met de vraag of hij terug wil volgen); ontvolgen haalt de melding weer weg
+  const nref = cloud.db.collection("follownotes").doc(uid + "_" + me.uid);
+  if (has) nref.delete().catch(() => {});
+  else nref.set({ to: uid, from: me.uid, fromName: (cloud.searchName || me.displayName || "").slice(0, 60), at: Date.now() }).catch(() => {});
+}
+// ---------- Meldingen: iemand volgt je ----------
+let followNotes = [];
+async function loadFollowNotes() {
+  followNotes = [];
+  if (cloud.user) try { followNotes = (await cloud.db.collection("follownotes").where("to", "==", cloud.user.uid).limit(20).get()).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+  renderFollowNotes();
+}
+function renderFollowNotes() {
+  const box = $("folBox"); box.hidden = !followNotes.length;
+  box.innerHTML = followNotes.map(n => {
+    const back = (cloud.follows || []).some(f => f.uid === n.from);
+    return `<div class="invcard folcard"><p><b>${esc(t("fn.title", { name: n.fromName || "?" }))}</b><span>${esc(t(back ? "fn.mutual" : "fn.ask", { name: n.fromName || "?" }))}</span></p>
+      <div class="gbtns">${back ? `<button type="button" class="primary ok" data-id="${esc(n.id)}">${esc(t("fn.ok"))}</button>`
+        : `<button type="button" class="no" data-id="${esc(n.id)}">${esc(t("fn.later"))}</button><button type="button" class="primary yes" data-id="${esc(n.id)}">${esc(t("fn.back"))}</button>`}</div></div>`;
+  }).join("");
+  const done = id => { cloud.db.collection("follownotes").doc(id).delete().catch(() => {}); followNotes = followNotes.filter(x => x.id !== id); renderFollowNotes(); };
+  box.querySelectorAll(".no,.ok").forEach(b => b.onclick = () => done(b.dataset.id));
+  box.querySelectorAll(".yes").forEach(b => b.onclick = async () => {
+    const n = followNotes.find(x => x.id === b.dataset.id); if (!n) return;
+    if (!(cloud.follows || []).some(f => f.uid === n.from)) await toggleFollow(n.from, n.fromName);
+    notice(t("fn.done", { name: n.fromName })); done(n.id);
+  });
 }
 // Zoeken via contacten: wie vindbaar is, staat (alleen als hash van zijn e-mailadres) in emails/<sha256>.
 // Zo kan iemand die je e-mailadres al kent je vinden, zonder dat e-mailadressen leesbaar in de database staan.
@@ -1668,8 +1742,12 @@ function ngRefresh(reset) {
   $("ngTeams").textContent = t("ng.info", { duos: nn(nDuos, "n.duo", "n.duos") }) + (left.length ? " " + t("ng.left", { names: left.map(o => o.label).join(", ") }) : "");
   const me = $("ngMe"), was = me.value;
   me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
-  me.value = opts.some(o => String(o.value) === was) ? was : "0";
+  if (me.dataset.manual === "1" && opts.some(o => String(o.value) === was)) me.value = was;
+  else { const hit = opts.find(o => inputs[o.value] && isMyName(inputs[o.value].value)); me.value = hit ? String(hit.value) : (opts.some(o => String(o.value) === was) ? was : "0"); }
+  $("ngMeAuto").hidden = !(cloud.user && me.dataset.manual !== "1" && inputs[+me.value] && isMyName(inputs[+me.value].value));
 }
+$("ngMe").addEventListener("change", () => { $("ngMe").dataset.manual = "1"; $("ngMeAuto").hidden = true; });
+
 // optioneel: bij welke padelclub dit spel hoort (wordt voorgesteld bij Sessie opslaan)
 function ngClubOptions() {
   const sel = $("ngClub"), cur = sel.value;
@@ -1707,9 +1785,13 @@ $("newGame").addEventListener("submit", async e => {
   const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
   if (club) { g.club = club.id; g.clubName = club.name; }
   // gekoppelde spelers (gekozen uit de suggesties) krijgen hun account erbij en een uitnodiging
-  const linked = [];
+  const linked = [], people = suggestPeople();
   ngInputs().forEach((inp, i) => {
-    const uid = inp.dataset.uid, k = pos(i);
+    let uid = inp.dataset.uid; const k = pos(i);
+    if (!uid && inp.value.trim() && !(meRaw != null && i === meRaw)) { // zelf getypte naam: koppelen als hij precies bij één bekende speler past
+      const n = norm(inp.value).trim(), hits = people.filter(p => norm(p.name).trim() === n || norm(p.name).split(" ")[0] === n);
+      if (hits.length === 1) uid = hits[0].uid;
+    }
     if (!uid || k < 0 || !g.players[k] || (cloud.user && uid === cloud.user.uid)) return;
     g.players[k].uid = uid; linked.push({ uid, player: g.players[k].id });
   });
@@ -1744,6 +1826,15 @@ function render() {
   const canPick = isFresh(g) && g.teams.length > 2;
   $("pickHint").hidden = !canPick;
   const free = g.players.filter(p => !p.uid);
+  if (cloud.user && g.cloud && !myPid(g) && free.length && !autoClaimed.has(g.id)) { // herkend aan je naam? dan niet vragen
+    autoClaimed.add(g.id);
+    const hits = free.filter(p => isMyName(p.name));
+    if (hits.length === 1) {
+      const pid = hits[0].id, uid = cloud.user.uid;
+      mutate(x => { if (x.players.some(p => p.uid === uid)) return; const p = x.players.find(q => q.id === pid); if (p && !p.uid) p.uid = uid; });
+      notice(t("claim.auto", { name: hits[0].name })); free.splice(0, free.length);
+    }
+  }
   $("claimBox").hidden = !(cloud.user && g.cloud && !myPid(g) && free.length);
   if (!$("claimBox").hidden) $("claimSel").innerHTML = free.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
 
@@ -1824,6 +1915,7 @@ function render() {
   renderArchive(g);
 }
 
+const autoClaimed = new Set();
 $("claimBox").addEventListener("submit", e => {
   e.preventDefault();
   const pid = $("claimSel").value, uid = cloud.user && cloud.user.uid; if (!uid) return;
