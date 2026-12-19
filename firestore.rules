@@ -130,6 +130,24 @@ service cloud.firestore {
     }
 
     // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.
+    // Uitnodigingen voor een spel: alleen een deelnemer van het spel kan een ander uitnodigen.
+    // De ontvanger en de afzender kunnen de uitnodiging lezen en verwijderen (accepteren/weigeren); wijzigen kan niet.
+    match /invites/{inviteId} {
+      allow read, delete: if signedIn() && (resource.data.to == uid() || resource.data.from == uid());
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['to', 'from', 'fromName', 'game', 'gameName', 'player', 'at'])
+        && request.resource.data.from == uid()
+        && request.resource.data.to is string && request.resource.data.to != uid() && request.resource.data.to.size() <= 128
+        && request.resource.data.game is string && request.resource.data.game.size() <= 64
+        && inviteId == request.resource.data.game + '_' + request.resource.data.to
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 60
+        && request.resource.data.gameName is string && request.resource.data.gameName.size() <= 60
+        && request.resource.data.player is string && request.resource.data.player.size() <= 40
+        && request.resource.data.at is number
+        && exists(/databases/$(database)/documents/games/$(request.resource.data.game))
+        && uid() in get(/databases/$(database)/documents/games/$(request.resource.data.game)).data.members;
+    }
+
     match /follows/{userId} {
       allow read, write: if signedIn() && uid() == userId;
     }

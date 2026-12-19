@@ -214,6 +214,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-19a", items: ["wn.inv3", "wn.inv4"] },
   { id: "2026-12-18g", items: ["wn.ss1"] },
   { id: "2026-12-18c", items: ["wn.adm2", "wn.priv2"] },
   { id: "2026-12-18b", items: ["wn.inv2"] },
@@ -558,6 +559,7 @@ async function deleteAccount() {
 const gref = id => cloud.db.collection("games").doc(id);
 
 async function onAuth() {
+  if (cloud.user) setTimeout(loadInvites, 800); else { invites = []; renderInvites(); }
   if (cloud.user) flushLoginProblems();
   try { localStorage.setItem(LKEY + "-ingelogd", cloud.user ? "1" : "0"); } catch (e) {}
   // privacyverklaring is voorlopig alleen zichtbaar voor de beheerder (de maker van de app)
@@ -652,6 +654,43 @@ async function joinGame(id) {
     notice(t("join.done", { name: store.games[id].name }));
   } catch (e) { notice(t("join.fail", { msg: e.message })); }
 }
+// ---------- Uitnodigingen voor een spel ----------
+// invites/<spel>_<uid>: de ontvanger ziet hem op zijn startpagina en kan accepteren (spel komt in Mijn spellen) of weigeren.
+const invRef = id => cloud.db.collection("invites").doc(id);
+function sendInvites(g, linked) {
+  if (!cloud.user || !linked.length) return;
+  const from = cloud.user.displayName || (cloud.user.email || "").split("@")[0] || "";
+  linked.forEach(x => invRef(g.id + "_" + x.uid).set({
+    to: x.uid, from: cloud.user.uid, fromName: from.slice(0, 60), game: g.id, gameName: String(g.name || "").slice(0, 60), player: x.player, at: Date.now(),
+  }).catch(e => notice(t("inv2.sendFail", { msg: e.message }))));
+  notice(t("inv2.sent", { n: linked.length, names: linked.map(x => (g.players.find(p => p.id === x.player) || {}).name).join(", ") }));
+}
+let invites = [];
+async function loadInvites() {
+  invites = [];
+  if (cloud.user) {
+    try { invites = (await cloud.db.collection("invites").where("to", "==", cloud.user.uid).limit(20).get()).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+    invites = invites.filter(v => !store.games[v.game]); // al in je lijst? dan niet meer tonen
+  }
+  renderInvites();
+}
+function renderInvites() {
+  const box = $("invBox"); box.hidden = !invites.length;
+  box.innerHTML = invites.map(v => `<div class="invcard"><p><b>${esc(t("inv2.title", { name: v.fromName || "?" }))}</b><span>${esc(t("inv2.text", { game: v.gameName || "?" }))}</span></p>
+    <div class="gbtns"><button type="button" class="no" data-id="${esc(v.id)}">${esc(t("inv2.no"))}</button><button type="button" class="primary yes" data-id="${esc(v.id)}">${esc(t("inv2.yes"))}</button></div></div>`).join("");
+  box.querySelectorAll("button.yes").forEach(b => b.onclick = async () => {
+    const v = invites.find(x => x.id === b.dataset.id); if (!v) return;
+    b.disabled = true;
+    await joinGame(v.game);
+    invRef(v.id).delete().catch(() => {});
+    invites = invites.filter(x => x.id !== v.id); renderInvites();
+  });
+  box.querySelectorAll("button.no").forEach(b => b.onclick = () => {
+    invRef(b.dataset.id).delete().catch(() => {});
+    invites = invites.filter(x => x.id !== b.dataset.id); renderInvites(); notice(t("inv2.declined"));
+  });
+}
+
 async function putOnline(g) {
   const data = clone(g); delete data.cloud; delete data.id;
   data.owner = cloud.user.uid; data.ownerName = cloud.user.displayName || cloud.user.email || ""; data.members = [cloud.user.uid]; data.updated = Date.now();
@@ -1547,11 +1586,44 @@ function playerRow(container, { label, value = "", pid = "", trash = false, onIn
   l.querySelector(".lt").textContent = label;
   const inp = l.querySelector("input"); inp.value = value;
   ["input", "change"].forEach(ev => inp.addEventListener(ev, onInput));
+  if (container.id === "ngPlayers") attachSuggest(l, inp);
   const tb = l.querySelector(".trash");
   if (tb) { tb.setAttribute("aria-label", t("trash", { name: value || label })); tb.onclick = e => { e.preventDefault(); l.remove(); onTrash(); }; }
   container.appendChild(l);
   return inp;
 }
+// ---------- Suggesties bij spelersnamen: geregistreerde spelers die je volgt, je medespelers en spelers uit eerdere spellen ----------
+// Kies je een suggestie, dan wordt die speler aan zijn account gekoppeld (data-uid) en krijgt hij een uitnodiging voor het spel.
+function suggestPeople() {
+  if (!cloud.user) return [];
+  const m = new Map();
+  mates().forEach(x => m.set(x.uid, { uid: x.uid, name: x.name, why: t("sg.mate") }));
+  (cloud.follows || []).forEach(f => { if (f.uid !== cloud.user.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follow") }); });
+  return [...m.values()];
+}
+function attachSuggest(row, inp) {
+  const box = document.createElement("div"); box.className = "sugg"; box.hidden = true; row.appendChild(box);
+  const tag = document.createElement("span"); tag.className = "linked"; tag.hidden = true; row.querySelector(".lt").appendChild(tag);
+  const setLink = (uid, name) => {
+    inp.dataset.uid = uid || ""; tag.hidden = !uid; tag.textContent = uid ? " " + t("sg.linked") : "";
+    if (uid) inp.dataset.linkName = name;
+  };
+  const show = () => {
+    const q = norm(inp.value).trim(), used = new Set(ngInputs().filter(x => x !== inp).map(x => x.dataset.uid).filter(Boolean));
+    const list = suggestPeople().filter(p => !used.has(p.uid) && (!q || norm(p.name).includes(q))).slice(0, 5);
+    if (!list.length || (inp.dataset.uid && inp.value === inp.dataset.linkName)) { box.hidden = true; return; }
+    box.innerHTML = list.map(p => `<button type="button" data-uid="${esc(p.uid)}" data-name="${esc(p.name)}"><span class="avatar" aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span><b>${esc(p.name)}</b><small>${esc(p.why)}</small></button>`).join("");
+    box.querySelectorAll("button").forEach(b => b.onmousedown = e => {
+      e.preventDefault(); inp.value = b.dataset.name.slice(0, 24); setLink(b.dataset.uid, inp.value); box.hidden = true;
+      inp.dispatchEvent(new Event("input"));
+    });
+    box.hidden = false;
+  };
+  inp.addEventListener("input", () => { if (inp.dataset.uid && inp.value !== inp.dataset.linkName) setLink("", ""); show(); });
+  inp.addEventListener("focus", show);
+  inp.addEventListener("blur", () => setTimeout(() => { box.hidden = true; }, 150));
+}
+
 // Duo-rijen: twee keuzelijsten per duo, opties = spelers
 function duoRows(container, opts, nDuos, want) {
   const prev = [...container.querySelectorAll("select")].map(s => s.value);
@@ -1573,7 +1645,8 @@ const readDuos = container => { const v = [...container.querySelectorAll("select
 const ngInputs = () => [...$("ngPlayers").querySelectorAll("input")];
 function ngRelabel() {
   [...$("ngPlayers").querySelectorAll(".prow")].forEach((l, i) => {
-    l.querySelector(".lt").textContent = t("ng.player", { n: i + 1 });
+    const lt = l.querySelector(".lt"), tag = lt.querySelector(".linked"); // het label "uitnodiging volgt" laten staan
+    lt.textContent = t("ng.player", { n: i + 1 }); if (tag) lt.appendChild(tag);
     const inp = l.querySelector("input"); inp.id = "ngP" + (i + 1);
     const tb = l.querySelector(".trash"); if (tb) tb.setAttribute("aria-label", t("trash", { name: inp.value || t("ng.player", { n: i + 1 }) }));
   });
@@ -1633,8 +1706,15 @@ $("newGame").addEventListener("submit", async e => {
   const club = findClub($("ngClub").value);
   const g = makeGame($("ngName").value, keep.map(x => x.n), duos.map(p => p.map(pos)), meRaw != null && raw[meRaw] ? pos(meRaw) : null);
   if (club) { g.club = club.id; g.clubName = club.name; }
+  // gekoppelde spelers (gekozen uit de suggesties) krijgen hun account erbij en een uitnodiging
+  const linked = [];
+  ngInputs().forEach((inp, i) => {
+    const uid = inp.dataset.uid, k = pos(i);
+    if (!uid || k < 0 || !g.players[k] || (cloud.user && uid === cloud.user.uid)) return;
+    g.players[k].uid = uid; linked.push({ uid, player: g.players[k].id });
+  });
   if (cloud.user) {
-    try { await putOnline(g); }
+    try { await putOnline(g); sendInvites(g, linked); }
     catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
   } else temp = g;
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;

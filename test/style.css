@@ -554,3 +554,22 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .ssform{margin:10px 0 14px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}.ssform h3{margin:0 0 4px}
 .ssform .sheet-btns{margin-top:12px}.ssform .hint{margin:0 0 10px}
 .oacts{display:flex;align-items:center;gap:6px}.oedit{border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:10px;padding:6px 12px;font-weight:600;cursor:pointer}
+/* suggesties bij spelersnamen */
+.prow{position:relative}
+.prow .linked{color:var(--court);font-weight:700;text-transform:none;letter-spacing:0}
+.sugg{position:absolute;left:0;right:0;top:100%;z-index:20;margin-top:4px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 24px rgba(0,0,0,.14);padding:4px;max-height:260px;overflow:auto}
+.sugg[hidden]{display:none}
+.sugg button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border:0;background:none;border-radius:8px;text-align:left;cursor:pointer;color:var(--fg);font:inherit}
+.sugg button:hover,.sugg button:focus{background:var(--bg)}
+.sugg .avatar{width:28px;height:28px;font-size:.85rem;flex:none}
+.sugg b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sugg small{color:var(--muted);font-size:.8rem;white-space:nowrap}
+/* uitnodigingen op de startpagina */
+.invbox{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.invbox[hidden]{display:none}
+.invcard{border:2px solid var(--court);border-radius:14px;padding:12px 14px;background:var(--surface)}
+.invcard p{margin:0 0 10px;display:flex;flex-direction:column;gap:2px}
+.invcard p span{color:var(--muted);font-size:.92rem}
+.invcard .gbtns{display:flex;gap:8px}
+.invcard .gbtns button{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-weight:700;cursor:pointer}
+.invcard .gbtns .primary{background:var(--court);border-color:var(--court);color:#fff}
