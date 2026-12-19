@@ -415,7 +415,10 @@ function prepRequest() {
 }
 $("rqForm").addEventListener("submit", async e => {
   const name = $("rqName").value.trim(), email = $("rqEmail").value.trim(), msg = $("rqMsg").value.trim(), type = $("rqType").value;
-  if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || msg.length < 5) { e.preventDefault(); $("rqStatus").textContent = t("rq.invalid"); return; }
+  // per veld zeggen wat er mis is, en dat veld aanwijzen
+  const bad = !name ? ["rqName", "rq.noName"] : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? ["rqEmail", "rq.badEmail"] : msg.length < 2 ? ["rqMsg", "rq.noMsg"] : null;
+  ["rqName", "rqEmail", "rqMsg"].forEach(id => $(id).classList.remove("bad"));
+  if (bad) { e.preventDefault(); $(bad[0]).classList.add("bad"); $(bad[0]).focus(); $("rqStatus").textContent = t(bad[1]); return; }
   e.preventDefault();
   $("rqSubject").value = t("rq.subject", { type, name });
   $("rqAuto").value = t("rq.auto", { name: name.split(" ")[0], type, msg });
