@@ -90,6 +90,20 @@ function normalize(g) {
   g.live.teamScores = [0, 1].map(i => Number((g.live.teamScores || [])[i]) || 0);
   g.live.history = Array.isArray(g.live.history) ? g.live.history : [];
   g.live.locked = false; // vastzetten van de stand bestaat niet meer
+  // Bij 4 of meer duo's spelen er meerdere wedstrijden tegelijk: live.extra = [{ duos:[a,b], teamScores:[x,y] }]
+  {
+    const used = new Set(g.live.duos.map(duoKey)), known = new Set(g.teams.map(duoKey)), ex = [];
+    (Array.isArray(g.live.extra) ? g.live.extra : []).forEach(m => {
+      if (!m || !twoOk(m.duos)) return;
+      const ks = m.duos.map(duoKey);
+      if (!ks.every(k => known.has(k) && !used.has(k))) return;
+      ks.forEach(k => used.add(k));
+      ex.push({ duos: clone(m.duos), teamScores: [0, 1].map(i => Number((m.teamScores || [])[i]) || 0) });
+    });
+    const free = g.teams.filter(d => !used.has(duoKey(d)));
+    while (free.length >= 2 && ex.length < 3) ex.push({ duos: clone([free.shift(), free.shift()]), teamScores: [0, 0] });
+    g.live.extra = ex;
+  }
   padelState(g.live);
   g.sessions = (Array.isArray(g.sessions) ? g.sessions : []).filter(s => s && s.scores && Array.isArray(s.teamScores));
   g.sessions.forEach(s => { if (!s.id) s.id = rid(10); if (!twoOk(s.duos)) s.duos = clone(g.teams.slice(0, 2)); });
@@ -101,7 +115,8 @@ const pname = (g, pid) => (g.players.find(p => p.id === pid) || {}).name || t("p
 const duoName = (g, d) => d.members.map(pid => pname(g, pid)).join(" & ");
 const tname = (g, i) => duoName(g, g.live.duos[i]);
 const sname = (g, s, i) => duoName(g, s.duos[i]);
-const playing = g => g.live.duos.flatMap(d => d.members);
+const playing = g => [...g.live.duos, ...(g.live.extra || []).flatMap(m => m.duos)].flatMap(d => d.members);
+const extraScore = L => (L.extra || []).some(m => m.teamScores.some(v => v > 0));
 const duoKey = d => [...d.members].sort().join("+");
 // ---------- Wie ben jij? Herkennen aan je naam en e-mailadres ----------
 // Je Google-naam, voornaam, zoeknaam, het begin van je e-mailadres en de namen die je eerder in spellen had.
@@ -115,7 +130,7 @@ function myNames() {
 }
 const isMyName = name => { const n = norm(String(name || "")).trim(); if (!n) return false; const mine = myNames(); return mine.includes(n) || mine.includes(n.split(" ")[0]); };
 const myPid = g => { const u = cloud.user && cloud.user.uid; const p = u && g.players.find(x => x.uid === u); return p ? p.id : null; };
-const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && g.players.every(p => !(g.live.scores[p.id] > 0))
+const isFresh = g => !g.live.locked && g.live.teamScores.every(v => v === 0) && !extraScore(g.live) && g.players.every(p => !(g.live.scores[p.id] > 0))
   && !(g.live.pts && (g.live.pts.a || g.live.pts.b));
 
 // ---------- Padeltelling (optioneel): punten, games en sets ----------
@@ -179,6 +194,9 @@ function undoLast(x) {
       L.duos[h.i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; });
     }
     L.pts = h.p.pts; L.set = h.p.set; L.sets = h.p.sets;
+  } else if (n && n.startsWith("x:")) { // game in een extra wedstrijd
+    const [, j, i] = n.split(":").map(Number), m = (L.extra || [])[j];
+    if (m && m.teamScores[i] > 0) { m.teamScores[i]--; m.duos[i].members.forEach(pid => { if (L.scores[pid] > 0) L.scores[pid]--; }); }
   } else if (n && n.startsWith("team:")) {
     const i = +n.slice(5);
     if (L.teamScores[i] > 0) L.teamScores[i]--;
@@ -225,6 +243,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-19f", items: ["wn.mt1", "wn.fol2"] },
   { id: "2026-12-19b", items: ["wn.id1", "wn.fn1", "wn.faq1"] },
   { id: "2026-12-19a", items: ["wn.inv3", "wn.inv4"] },
   { id: "2026-12-18g", items: ["wn.ss1"] },
@@ -408,6 +427,12 @@ const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + St
 // ---------- Vragen & hulp: verzoek indienen ----------
 // Het formulier gaat naar FormSubmit: die mailt het verzoek naar de beheerder en stuurt de indiener meteen
 // een bevestiging met een kopie van het verzoek. Een kopie komt ook in Firebase (requests) voor de beheerpagina.
+const RQ_MIN = 10; // minimaal aantal tekens voor een verzoek
+$("rqMsg").addEventListener("input", () => {
+  const n = $("rqMsg").value.trim().length;
+  $("rqCount").textContent = n < RQ_MIN ? t("rq.count", { n, min: RQ_MIN }) : "";
+  if (n >= RQ_MIN && $("rqMsg").classList.contains("bad")) { $("rqMsg").classList.remove("bad"); $("rqStatus").textContent = ""; }
+});
 function prepRequest() {
   const u = cloud.user;
   if (u) { if (!$("rqName").value) $("rqName").value = (u.displayName || "").slice(0, 60); if (!$("rqEmail").value) $("rqEmail").value = u.email || ""; }
@@ -416,9 +441,10 @@ function prepRequest() {
 $("rqForm").addEventListener("submit", async e => {
   const name = $("rqName").value.trim(), email = $("rqEmail").value.trim(), msg = $("rqMsg").value.trim(), type = $("rqType").value;
   // per veld zeggen wat er mis is, en dat veld aanwijzen
-  const bad = !name ? ["rqName", "rq.noName"] : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? ["rqEmail", "rq.badEmail"] : msg.length < 2 ? ["rqMsg", "rq.noMsg"] : null;
+  const bad = !name ? ["rqName", "rq.noName"] : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? ["rqEmail", "rq.badEmail"]
+    : !msg ? ["rqMsg", "rq.noMsg"] : msg.length < RQ_MIN ? ["rqMsg", "rq.short"] : null;
   ["rqName", "rqEmail", "rqMsg"].forEach(id => $(id).classList.remove("bad"));
-  if (bad) { e.preventDefault(); $(bad[0]).classList.add("bad"); $(bad[0]).focus(); $("rqStatus").textContent = t(bad[1]); return; }
+  if (bad) { e.preventDefault(); $(bad[0]).classList.add("bad"); $(bad[0]).focus(); $("rqStatus").textContent = t(bad[1], { min: RQ_MIN, n: msg.length }); return; }
   e.preventDefault();
   $("rqSubject").value = t("rq.subject", { type, name });
   $("rqAuto").value = t("rq.auto", { name: name.split(" ")[0], type, msg });
@@ -1406,6 +1432,7 @@ async function loadSocial() {
   try { const p = await planRef(u.uid).get(); cloud.optOut = p.exists && p.data().noSearch === true; } catch (e) { cloud.optOut = false; }
   if (!cloud.findable && !cloud.optOut && (u.displayName || u.email)) { cloud.findable = true; await saveFindable(); }
   try { const d = await folRef(u.uid).get(); cloud.follows = d.exists ? (d.data().list || []) : []; } catch (e) { cloud.follows = []; }
+  setTimeout(backfillFollowNotes, 2000);
   renderSocial();
 }
 function renderSocial() {
@@ -1415,6 +1442,23 @@ function renderSocial() {
   if (document.activeElement !== $("searchName")) $("searchName").value = cloud.searchName || cloud.user.displayName || "";
   $("followList").innerHTML = cloud.follows.length ? cloud.follows.map(f => `<a class="mate" href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>`).join("")
     : `<p class="hint">${esc(t("fol.none"))}</p>`;
+  // wie volgt jou? met een knop om terug te volgen
+  const fl = followers();
+  $("followerList").innerHTML = fl.length ? fl.map(f => {
+    const back = cloud.follows.some(x => x.uid === f.uid);
+    return `<div class="mate folrow"><a href="#speler-${esc(f.uid)}"><span class="avatar" aria-hidden="true">${esc((f.name || "?").charAt(0).toUpperCase())}</span>${esc(f.name || "?")}</a>${back ? `<small class="mutual">${esc(t("fol.mutualShort"))}</small>` : `<button type="button" class="folback" data-uid="${esc(f.uid)}" data-name="${esc(f.name)}">${esc(t("fn.back"))}</button>`}</div>`;
+  }).join("") : `<p class="hint">${esc(t("fol.noFollowers"))}</p>`;
+  $("followerList").querySelectorAll(".folback").forEach(b => b.onclick = () => toggleFollow(b.dataset.uid, b.dataset.name));
+}
+// Volgrelaties van vóór de volgmeldingen: maak de melding alsnog aan, zodat de ander ziet dat (en door wie) hij gevolgd wordt.
+async function backfillFollowNotes() {
+  const me = cloud.user; if (!me || !(cloud.follows || []).length) return;
+  const name = (cloud.searchName || me.displayName || "").slice(0, 60);
+  for (const f of cloud.follows) {
+    if (f.uid === me.uid) continue;
+    const ref = cloud.db.collection("follownotes").doc(f.uid + "_" + me.uid);
+    try { const d = await ref.get(); if (!d.exists) await ref.set({ to: f.uid, from: me.uid, fromName: name, at: Date.now() }); } catch (e) {}
+  }
 }
 async function saveFindable() {
   const u = cloud.user; if (!u) return;
@@ -1455,7 +1499,7 @@ async function loadFollowNotes() {
     followerList = all.map(n => ({ uid: n.from, name: n.fromName || "?" }));
     followNotes = all.filter(n => !n.seen);
   } catch (e) {}
-  renderFollowNotes();
+  renderFollowNotes(); renderSocial();
 }
 function renderFollowNotes() {
   const box = $("folBox"); box.hidden = !followNotes.length;
@@ -1708,7 +1752,7 @@ function attachSuggest(row, inp) {
     box.hidden = false;
   };
   inp.addEventListener("input", () => { if (inp.dataset.uid && inp.value !== inp.dataset.linkName) setLink("", ""); show(); });
-  inp.addEventListener("focus", show);
+  inp.addEventListener("click", show); // alleen bij zelf tikken, niet bij automatische focus (die zou de lijst over de knoppen leggen)
   inp.addEventListener("blur", () => setTimeout(() => { box.hidden = true; }, 150));
 }
 
@@ -1889,10 +1933,10 @@ function render() {
     let head = `<div class="tname">${esc(tname(g, i))}</div>`;
     if (canPick) {
       const other = duoKey(L.duos[1 - i]);
-      const opts = g.teams.filter(x => duoKey(x) !== other)
+      const opts = g.teams.filter(x => (L.extra || []).length || duoKey(x) !== other)
         .map(x => `<option value="${esc(duoKey(x))}"${duoKey(x) === duoKey(L.duos[i]) ? " selected" : ""}>${esc(duoName(g, x))}</option>`).join("");
       // naam blijft leesbaar (mag over twee regels); een onzichtbare keuzelijst ligt erover
-      head = `${i === 1 ? `<span class="tpick">${esc(t("stand.opponent"))}</span>` : ""}<div class="tpickwrap"><div class="tname">${esc(tname(g, i))} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(i === 1 ? t("stand.opponent") : t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
+      head = `${i === 1 && !(L.extra || []).length ? `<span class="tpick">${esc(t("stand.opponent"))}</span>` : ""}<div class="tpickwrap"><div class="tname">${esc(tname(g, i))} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(i === 1 ? t("stand.opponent") : t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
     }
     const pm = padelMode(g), k = i ? "b" : "a";
     const score = pm ? ptLabel(g, i) : tot[i];
@@ -1902,6 +1946,7 @@ function render() {
     const sel = d.querySelector(".duosel");
     if (sel) sel.onchange = () => {
       const key = sel.value;
+      if ((L.extra || []).length) { swapDuo(g, duoKey(L.duos[i]), key); return; } // meerdere wedstrijden: ruilen
       mutate(x => {
         if (!isFresh(x)) return;
         const pick = x.teams.find(y => duoKey(y) === key);
@@ -1919,6 +1964,7 @@ function render() {
     if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
   });
 
+  renderExtraMatches(g);
   $("undo").disabled = L.history.length === 0;
   renderScoring(g, canPick);
   renderPlanned(g);
@@ -1929,6 +1975,78 @@ function render() {
   saveRefresh(g);
   renderRank(g);
   renderArchive(g);
+}
+
+// ---------- Meerdere wedstrijden tegelijk (bij 4 of meer duo's) ----------
+function renderExtraMatches(g) {
+  const L = g.live, ex = L.extra || [], box = $("teams2"), fresh = isFresh(g);
+  $("match1Title").hidden = !ex.length; box.hidden = !ex.length; box.innerHTML = "";
+  $("roundHint").hidden = !(ex.length && fresh && g.sessions.length);
+  // welke duo's staan al ergens? (voor de keuzelijsten)
+  const slots = [L.duos[0], L.duos[1], ...ex.flatMap(m => m.duos)].map(duoKey);
+  ex.forEach((m, j) => {
+    const wrap = document.createElement("div"); wrap.className = "match";
+    wrap.innerHTML = `<h3 class="mtitle">${esc(t("mt.match", { n: j + 2 }))}</h3><div class="teams"></div>`;
+    const tEl = wrap.querySelector(".teams");
+    [0, 1].forEach(i => {
+      const tot = m.teamScores, lead = tot[i] > tot[1 - i], tie = tot[0] === tot[1] && tot[0] > 0, nm = duoName(g, m.duos[i]);
+      const d = document.createElement("div"); d.className = "team" + (lead ? " lead" : "");
+      let head = `<div class="tname">${esc(nm)}</div>`;
+      if (fresh) {
+        const mine = duoKey(m.duos[i]);
+        const opts = g.teams.map(x => `<option value="${esc(duoKey(x))}"${duoKey(x) === mine ? " selected" : ""}>${esc(duoName(g, x))}</option>`).join("");
+        head = `<div class="tpickwrap"><div class="tname">${esc(nm)} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
+      }
+      const tag = lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games");
+      d.innerHTML = `${head}<div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${esc(tag)}</div><div class="ctrl"><button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: nm }))}" ${tot[i] === 0 ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: nm }))}">+</button></div>`;
+      d.querySelector(".plus").onclick = () => { mutate(x => { const mm = x.live.extra[j]; if (!mm) return; mm.teamScores[i]++; mm.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; }); x.live.history.push("x:" + j + ":" + i); }); vibrate(); };
+      d.querySelector(".minus").onclick = () => mutate(x => {
+        const mm = x.live.extra[j]; if (!mm || !(mm.teamScores[i] > 0)) return;
+        mm.teamScores[i]--; mm.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
+        const k = x.live.history.lastIndexOf("x:" + j + ":" + i); if (k > -1) x.live.history.splice(k, 1);
+      });
+      const sel = d.querySelector(".duosel");
+      if (sel) sel.onchange = () => swapDuo(g, duoKey(m.duos[i]), sel.value);
+      tEl.appendChild(d);
+      if (i === 0) { const v = document.createElement("div"); v.className = "vs"; v.textContent = "vs"; tEl.appendChild(v); }
+    });
+    box.appendChild(wrap);
+  });
+}
+// een duo op een plek zetten: staat het nieuwe duo al op een andere plek, dan ruilen ze van plek
+function swapDuo(g, fromKey, toKey) {
+  if (fromKey === toKey) return;
+  mutate(x => {
+    if (!isFresh(x)) return;
+    const slots = [x.live.duos, ...(x.live.extra || []).map(m => m.duos)];
+    const find = k => { for (const arr of slots) for (let i = 0; i < 2; i++) if (duoKey(arr[i]) === k) return [arr, i]; return null; };
+    const a = find(fromKey), b = find(toKey), pick = x.teams.find(y => duoKey(y) === toKey); if (!a || !pick) return;
+    if (b) { const tmp = a[0][a[1]]; a[0][a[1]] = b[0][b[1]]; b[0][b[1]] = tmp; }
+    else a[0][a[1]] = clone(pick);
+  });
+}
+// volgende ronde: alle duo's die nu spelen opnieuw indelen, zo dat duo's die het minst tegen elkaar speelden elkaar treffen
+function nextRound(x) {
+  const L = x.live, ds = [...L.duos, ...(L.extra || []).flatMap(m => m.duos)];
+  if (ds.length < 4) return null;
+  const pk = (a, b) => [duoKey(a), duoKey(b)].sort().join("|"), cnt = {};
+  x.sessions.forEach(s => { const k = pk(s.duos[0], s.duos[1]); cnt[k] = (cnt[k] || 0) + 1; });
+  const cur = new Set([pk(L.duos[0], L.duos[1]), ...(L.extra || []).map(m => pk(m.duos[0], m.duos[1]))]);
+  let best = null;
+  const walk = (rest, acc) => {
+    if (!rest.length) {
+      const c = acc.reduce((n, p) => n + (cnt[pk(p[0], p[1])] || 0) * 10 + (cur.has(pk(p[0], p[1])) ? 5 : 0), 0);
+      if (!best || c < best.c) best = { c, pairs: acc.map(p => [clone(p[0]), clone(p[1])]) };
+      return;
+    }
+    const [a, ...others] = rest;
+    others.forEach((b, i) => walk(others.filter((_, k) => k !== i), [...acc, [a, b]]));
+  };
+  walk(ds.slice(0, ds.length - (ds.length % 2)), []);
+  if (!best) return null;
+  L.duos = best.pairs[0];
+  L.extra = best.pairs.slice(1).map(p => ({ duos: p, teamScores: [0, 0] }));
+  return best.pairs;
 }
 
 const autoClaimed = new Set();
@@ -2295,6 +2413,7 @@ function renderScoring(g, canPick) {
     const cur = pk(duoKey(L.duos[0]), duoKey(L.duos[1]));
     if (tip && pk(duoKey(tip.a), duoKey(tip.b)) === cur) tip = null;
   }
+  if ((L.extra || []).length) tip = null; // bij meerdere wedstrijden zet de app zelf de volgende ronde klaar
   $("rotBox").hidden = !tip;
   if (tip) {
     $("rotText").textContent = t("rot.hint", { a: duoName(g, tip.a), b: duoName(g, tip.b) });
@@ -2379,15 +2498,26 @@ $("shareLast").onclick = () => { const g = current(); if (g && g.sessions[0]) sh
 $("undo").onclick = () => mutate(undoLast);
 function newSession(pickedClub) {
   const g0 = current();
-  const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || g0.players.some(p => g0.live.scores[p.id] > 0));
+  const had = !!g0 && (g0.live.teamScores.some(v => v > 0) || extraScore(g0.live) || g0.players.some(p => g0.live.scores[p.id] > 0));
+  let round = null;
   // eigen planning (zonder spel) vooraf bepalen: de functie hieronder kan twee keer draaien (lokaal en online)
   const mine = had ? openFirst(myPlans) : null;
   let usedPlan = null;
   mutate(x => {
     const L = x.live;
-    const any = x.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(v => v > 0);
-    if (any) {
-      const s = { id: rid(10), date: new Date().toISOString(), duos: clone(L.duos), scores: { ...L.scores }, teamScores: [...L.teamScores] };
+    const exP = new Set((L.extra || []).flatMap(m => m.duos.flatMap(d => d.members)));
+    const mainScores = Object.fromEntries(Object.entries(L.scores).map(([k, v]) => [k, exP.has(k) ? 0 : v]));
+    const any = Object.values(mainScores).some(v => v > 0) || L.teamScores.some(v => v > 0);
+    const now = new Date().toISOString();
+    // extra wedstrijden: elk een eigen sessie (met alleen de scores van die vier spelers)
+    const extraS = (L.extra || []).filter(m => m.teamScores.some(v => v > 0) || m.duos.some(d => d.members.some(pid => L.scores[pid] > 0))).map(m => {
+      const mp = m.duos.flatMap(d => d.members);
+      const es = { id: rid(10), date: now, duos: clone(m.duos), scores: Object.fromEntries(x.players.map(p => [p.id, mp.includes(p.id) ? (Number(L.scores[p.id]) || 0) : 0])), teamScores: [...m.teamScores] };
+      if (cloud.user) { es.by = cloud.user.uid; es.byName = (cloud.user.displayName || "").split(" ")[0]; }
+      return es;
+    });
+    if (any || extraS.length) {
+      const s = { id: rid(10), date: now, duos: clone(L.duos), scores: mainScores, teamScores: [...L.teamScores] };
       if (padelMode(x)) { const all = [...L.sets]; if (L.set.a || L.set.b) all.push({ ...L.set }); if (all.length) s.sets = all; }
       if (cloud.user) { s.by = cloud.user.uid; s.byName = (cloud.user.displayName || "").split(" ")[0]; }
       // hoort deze sessie bij een geplande baanboeking (binnen 12 uur)? Dan club meenemen en planning opruimen
@@ -2395,14 +2525,20 @@ function newSession(pickedClub) {
       if (plan) { s.club = plan.clubName || plan.club || pickedClub; if (!s.club) delete s.club; x.planned = x.planned.filter(p => p.id !== plan.id && planActive(p)); }
       else if (mine) { s.club = mine.clubName || mine.club; usedPlan = mine.id; }
       else if (pickedClub) s.club = pickedClub;
-      x.sessions.unshift(s);
+      extraS.forEach(es => { if (s.club) es.club = s.club; });
+      x.sessions.unshift(...extraS.reverse());
+      if (any) x.sessions.unshift(s);
     }
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
+    (L.extra || []).forEach(m => { m.teamScores = [0, 0]; });
+    if (any || extraS.length) round = nextRound(x);
     L.pts = { a: 0, b: 0 }; L.set = { a: 0, b: 0 }; L.sets = [];
   });
   if (usedPlan) { myPlans = myPlans.filter(p => p.id !== usedPlan); saveMyPlans(); }
-  notice(!had ? t("saved.nothing") : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp")));
+  const gN = current();
+  notice(!had ? t("saved.nothing") : (round && gN ? t("mt.next", { list: round.map(p => duoName(gN, p[0]) + " – " + duoName(gN, p[1])).join(" · ") })
+    : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp"))));
 }
 // Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op.
 // De vraag blijft staan tot je opslaat; scoor je ondertussen nog, dan wordt de getoonde eindstand bijgewerkt.
