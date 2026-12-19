@@ -72,15 +72,18 @@ function makeGame(name, names, duoIdx, meIdx) {
     sessions: [], adjust: { players: {} }, created: Date.now(), updated: Date.now(),
   };
 }
-const pairOk = (d, ids) => d && Array.isArray(d.members) && d.members.length === 2 && d.members.every(id => ids.has(id)) && d.members[0] !== d.members[1];
+const pairOk = (d, ids) => d && Array.isArray(d.members) && (d.members.length === 1 || (d.members.length === 2 && d.members[0] !== d.members[1])) && d.members.every(id => ids.has(id));
+// minder dan 4 spelers: enkelspel, iedere speler speelt voor zichzelf
+const SINGLES_BELOW = 4;
 function normalize(g) {
   g.players = Array.isArray(g.players) ? g.players : [];
   const ids = new Set(g.players.map(p => p.id));
-  const distinct = list => new Set(list.flatMap(x => x.members)).size === list.length * 2;
+  const distinct = list => { const all = list.flatMap(x => x.members); return new Set(all).size === all.length && new Set(list.map(x => x.members.length)).size === 1; };
   const twoOk = d => Array.isArray(d) && d.length === 2 && d.every(x => pairOk(x, ids)) && distinct(d);
   if (!(Array.isArray(g.teams) && g.teams.length >= 2 && g.teams.every(x => pairOk(x, ids)) && distinct(g.teams))) {
     const ps = g.players.map(p => p.id), tm = [];
-    for (let i = 0; i + 1 < ps.length; i += 2) tm.push({ members: [ps[i], ps[i + 1]] });
+    if (ps.length < SINGLES_BELOW) ps.forEach(id => tm.push({ members: [id] }));
+    else for (let i = 0; i + 1 < ps.length; i += 2) tm.push({ members: [ps[i], ps[i + 1]] });
     g.teams = tm.length >= 2 ? tm : [{ members: [] }, { members: [] }];
   }
   g.live = g.live || {};
@@ -224,6 +227,20 @@ function reportError(msg, stack) {
 window.addEventListener("error", e => reportError(e.message, e.error && e.error.stack));
 window.addEventListener("unhandledrejection", e => { const r = e.reason || {}; reportError(r.message || String(r), r.stack); });
 
+// ---------- Opslaan mislukt: zeg waarom, in gewone taal ----------
+function saveFail(e) {
+  const c = String((e && e.code) || ""), m = String((e && e.message) || e || "");
+  const key = c.includes("permission-denied") || /insufficient permissions/i.test(m) ? "sf.perm"
+    : c.includes("unauthenticated") ? "sf.login"
+    : c.includes("unavailable") || /offline|network/i.test(m) || !navigator.onLine ? "sf.offline"
+    : c.includes("not-found") || m === "not found" ? "sf.gone"
+    : c.includes("deadline-exceeded") ? "sf.slow"
+    : c.includes("resource-exhausted") ? "sf.busy"
+    : c.includes("invalid-argument") || /too large|exceeds the maximum/i.test(m) ? "sf.big"
+    : c.includes("aborted") || c.includes("failed-precondition") ? "sf.conflict"
+    : "sf.other";
+  return t(key, { msg: (c ? c.replace(/^firestore\//, "") + ": " : "") + m.slice(0, 120) });
+}
 // ---------- Meldingen: iemand anders heeft een sessie opgeslagen ----------
 function notifyNew(old, fresh) {
   if (!old || !fresh || !cloud.user) return;
@@ -243,6 +260,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-19h", items: ["wn.sh1", "wn.sg1", "wn.sgl1", "wn.sf1"] },
   { id: "2026-12-19f", items: ["wn.mt1", "wn.fol2"] },
   { id: "2026-12-19b", items: ["wn.id1", "wn.fn1", "wn.faq1"] },
   { id: "2026-12-19a", items: ["wn.inv3", "wn.inv4"] },
@@ -428,7 +446,7 @@ const dayKey = ms => { const d = new Date(ms); return d.getFullYear() + "-" + St
 // Het formulier gaat naar FormSubmit: die mailt het verzoek naar de beheerder en stuurt de indiener meteen
 // een bevestiging met een kopie van het verzoek. Een kopie komt ook in Firebase (requests) voor de beheerpagina.
 const RQ_MIN = 10; // minimaal aantal tekens voor een verzoek
-const RQ_TO = "diasrobalo.m@gmail.com"; // waar verzoeken binnenkomen (zonder EmailJS)
+const RQ_TO = () => (window.PADEL_FIREBASE || {}).requestsTo || ""; // waar verzoeken binnenkomen (zonder EmailJS), staat in firebase-config.js
 $("rqMsg").addEventListener("input", () => {
   const n = $("rqMsg").value.trim().length;
   $("rqCount").textContent = n < RQ_MIN ? t("rq.count", { n, min: RQ_MIN }) : "";
@@ -467,7 +485,8 @@ $("rqForm").addEventListener("submit", async e => {
       if (ej.replyTemplate) { await new Promise(r => setTimeout(r, 1100)); await send(ej.replyTemplate); autoSent = true; } // max 1 verzoek per seconde
     } else {
       // FormSubmit op de achtergrond, zonder 'ik ben geen robot' (dan stuurt FormSubmit geen automatisch antwoord)
-      const r = await fetch("https://formsubmit.co/ajax/" + RQ_TO, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      if (!RQ_TO()) throw new Error("geen ontvanger ingesteld");
+      const r = await fetch("https://formsubmit.co/ajax/" + RQ_TO(), { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ naam: name, email, soort: type, bericht: msg, app_versie: APP_VERSION, _subject: subject, _captcha: "false", _template: "table", _replyto: email }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || String(j.success) === "false") throw new Error(j.message || r.status);
@@ -714,7 +733,7 @@ async function uploadPending() {
       await putOnline(g);
       if (temp && temp.id === g.id) temp = null;
       done.push(`"${g.name}"`);
-    } catch (e) { notice(t("upload.fail", { name: g.name, msg: e.message })); }
+    } catch (e) { notice(t("upload.fail", { name: g.name, msg: saveFail(e) })); }
   }
   saveLocal();
   if (done.length) notice(t("upload.done", { names: done.join(", ") }));
@@ -810,7 +829,7 @@ function mutate(fn) {
     const offlineSave = () => {
       const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now();
       out.lockedN = Math.max(Number(g.lockedN) || 0, lockedTail(out.sessions));
-      ref.set(out).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+      ref.set(out).catch(e => notice(saveFail(e)));
     };
     if (!navigator.onLine) { offlineSave(); return; }
     cloud.db.runTransaction(async tr => {
@@ -834,7 +853,7 @@ function mutate(fn) {
       }
       out.lockedN = Math.max(keep, lockedTail(out.sessions));
       tr.set(ref, out);
-    }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(t("cloud.saveFail", { msg: e.message })); });
+    }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(saveFail(e)); });
   } else {
     fn(g); g.updated = Date.now(); if (g !== temp) saveLocal(); render();
   }
@@ -1140,7 +1159,7 @@ try { hiddenClubs = JSON.parse(localStorage.getItem(LKEY + "-clubs-weg") || "[]"
 function saveHiddenLocal() { try { localStorage.setItem(LKEY + "-clubs-weg", JSON.stringify(hiddenClubs)); } catch (e) {} }
 function setHidden(list) {
   hiddenClubs = [...new Set(list)].slice(0, 300); saveHiddenLocal();
-  if (cloud.user) planRef(cloud.user.uid).set({ hiddenClubs }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+  if (cloud.user) planRef(cloud.user.uid).set({ hiddenClubs }, { merge: true }).catch(e => notice(saveFail(e)));
 }
 const everyClub = () => [...CLUBS, ...userClubs];
 const allClubs = () => everyClub().filter(c => !hiddenClubs.includes(c.id));
@@ -1174,7 +1193,7 @@ function renderBooking() {
     ask.querySelector(".yes").onclick = async () => {
       const c = findClub(b.dataset.id); if (!c) return;
       if (c.user && cloud.user && c.by === cloud.user.uid) { // eigen toegevoegde club: echt verwijderen
-        try { await cloud.db.collection("clubs").doc(c.doc).delete(); } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); return; }
+        try { await cloud.db.collection("clubs").doc(c.doc).delete(); } catch (e) { notice(saveFail(e)); return; }
         await loadClubs(true);
       } else setHidden([...hiddenClubs, c.id]); // standaardclub of club van een ander: alleen uit jouw lijst
       renderBooking(); notice(t("cl.removed", { name: c.name }));
@@ -1269,7 +1288,7 @@ $("addClubForm").onsubmit = async e => {
     await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
     $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
     $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
-  } catch (err) { $("acMsg").textContent = t("cloud.saveFail", { msg: err.message }); }
+  } catch (err) { $("acMsg").textContent = saveFail(err); }
 };
 
 // Na het boeken: terug in de app vragen of er geboekt is, en dan een geplande sessie met club en datum aanmaken.
@@ -1359,7 +1378,7 @@ async function loadMyPlans() {
 function saveMyPlans() {
   myPlans = myPlans.slice(0, 50);
   try { localStorage.setItem("padel-plans", JSON.stringify(myPlans)); } catch (e) {}
-  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }, { merge: true }).catch(e => notice(t("cloud.saveFail", { msg: e.message })));
+  if (cloud.user) planRef(cloud.user.uid).set({ list: myPlans, updated: Date.now() }, { merge: true }).catch(e => notice(saveFail(e)));
   renderMyPlans();
 }
 function renderMyPlans() {
@@ -1494,7 +1513,7 @@ async function saveFindable() {
     if (cloud.findable && name) { await dirRef(u.uid).set({ name, tokens: nameTokens(name), updated: Date.now() }); cloud.searchName = name; }
     else await dirRef(u.uid).delete();
     await syncEmailLookup(cloud.findable && !!name, name);
-  } catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  } catch (e) { notice(saveFail(e)); }
   cloud.pubKey = null; publishProfile(); renderSocial();
 }
 $("findable").onchange = () => {
@@ -1508,7 +1527,7 @@ async function toggleFollow(uid, name) {
   cloud.follows = has ? cloud.follows.filter(f => f.uid !== uid) : [...cloud.follows, { uid, name: String(name || "").slice(0, 40) }].slice(0, 200);
   renderSocial(); runSearch(true);
   try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
-  catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  catch (e) { notice(saveFail(e)); }
   // de ander krijgt een melding (met de vraag of hij terug wil volgen); ontvolgen haalt de melding weer weg
   const nref = cloud.db.collection("follownotes").doc(uid + "_" + me.uid);
   if (has) nref.delete().catch(() => {});
@@ -1757,7 +1776,26 @@ function suggestPeople() {
   (cloud.follows || []).forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follow") }); });
   followers().forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follower") }); });
   mates().forEach(x => { if (x.uid !== u.uid && !m.has(x.uid)) m.set(x.uid, { uid: x.uid, name: x.name, why: "" }); }); // medespelers, zonder label
+  // spelers uit eerdere spellen die (nog) niet aan een account hangen: alleen de naam invullen
+  const have = new Set([...m.values()].map(p => norm(p.name).trim()));
+  allGames().forEach(g => (g.players || []).forEach(p => {
+    const n = norm(p.name).trim(); if (p.uid || !n || have.has(n) || isMyName(p.name)) return;
+    have.add(n); m.set("n:" + n, { uid: "", name: p.name, why: t("sg.before") });
+  }));
   return [...m.values()];
+}
+// geregistreerde spelers zoeken op naam (zelfde zoekcodes als bij Vrienden)
+const dirCache = new Map();
+async function searchDirectory(q) {
+  q = norm(q).trim(); if (q.length < 2 || !cloud.user) return [];
+  if (dirCache.has(q)) return dirCache.get(q);
+  const words = q.split(/[^a-z0-9]+/).filter(Boolean), first = words[0] || q;
+  let rows = [];
+  try {
+    const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", [first.slice(0, 12)]).limit(10).get();
+    rows = qs.docs.map(d => ({ uid: d.id, name: d.data().name })).filter(r => r.uid !== cloud.user.uid && words.every(w => norm(r.name).includes(w)));
+  } catch (e) {}
+  dirCache.set(q, rows); return rows;
 }
 function attachSuggest(row, inp) {
   const box = document.createElement("div"); box.className = "sugg"; box.hidden = true; row.appendChild(box);
@@ -1767,10 +1805,18 @@ function attachSuggest(row, inp) {
     inp.dataset.uid = uid || ""; tag.hidden = !uid; tag.textContent = uid ? " " + t(self ? "sg.isMe" : "sg.linked") : "";
     if (uid) inp.dataset.linkName = name;
   };
-  const show = () => {
-    const q = norm(inp.value).trim(), used = new Set(ngInputs().filter(x => x !== inp).map(x => x.dataset.uid).filter(Boolean));
-    const list = suggestPeople().filter(p => !used.has(p.uid) && (!q || norm(p.name).includes(q))).slice(0, 5);
-    if (!list.length || (inp.dataset.uid && inp.value === inp.dataset.linkName)) { box.hidden = true; return; }
+  const show = async () => {
+    const q = norm(inp.value).trim(), others = ngInputs().filter(x => x !== inp);
+    const used = new Set(others.map(x => x.dataset.uid).filter(Boolean)), usedN = new Set(others.map(x => norm(x.value).trim()).filter(Boolean));
+    const ok = p => (p.uid ? !used.has(p.uid) : !usedN.has(norm(p.name).trim())) && (!q || norm(p.name).includes(q));
+    let list = suggestPeople().filter(ok).slice(0, 6);
+    if (q.length >= 2 && list.length < 6) { // ook andere geregistreerde spelers met die naam
+      const found = await searchDirectory(q);
+      if (norm(inp.value).trim() !== q) return;
+      const seen = new Set(list.map(p => p.uid).filter(Boolean));
+      found.forEach(r => { if (!seen.has(r.uid) && ok(r) && list.length < 6) { seen.add(r.uid); list.push({ ...r, why: t("sg.account") }); } });
+    }
+    if (!list.length || (inp.dataset.uid && inp.value === inp.dataset.linkName) || (list.length === 1 && !list[0].uid && norm(list[0].name).trim() === q)) { box.hidden = true; return; }
     box.innerHTML = list.map(p => `<button type="button" data-uid="${esc(p.uid)}" data-name="${esc(p.name)}"><span class="avatar" aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span><b>${esc(p.name)}</b>${p.why ? `<small>${esc(p.why)}</small>` : ""}</button>`).join("");
     box.querySelectorAll("button").forEach(b => b.onmousedown = e => {
       e.preventDefault(); inp.value = b.dataset.name.slice(0, 24); setLink(b.dataset.uid, inp.value); box.hidden = true;
@@ -1812,19 +1858,31 @@ function ngRelabel() {
 }
 function ngAddInput(focus) {
   const n = ngInputs().length; if (n >= MAX_PLAYERS) { $("ngMsg").textContent = t("err.maxPlayers", { n: MAX_PLAYERS }); return; }
-  // de eerste vier spelers zijn nodig, daarna kun je een toegevoegde speler weer weghalen
-  const inp = playerRow($("ngPlayers"), { label: t("ng.player", { n: n + 1 }), trash: n >= 4, onInput: () => ngRefresh(), onTrash: () => { ngRelabel(); ngRefresh(); } });
+  // de eerste twee spelers zijn nodig (enkelspel), de rest kun je weghalen
+  const inp = playerRow($("ngPlayers"), { label: t("ng.player", { n: n + 1 }), trash: n >= 2, onInput: () => ngRefresh(), onTrash: () => { ngRelabel(); ngRefresh(); } });
   ngRelabel(); ngRefresh(); if (focus) inp.focus();
+}
+// enkelspel als er minder dan 4 rijen zijn, of als er 2 of 3 namen zijn ingevuld en de andere rijen leeg zijn
+function ngSingles() {
+  const inputs = ngInputs(), filled = inputs.filter(x => x.value.trim()).length;
+  return inputs.length < SINGLES_BELOW || (filled >= 2 && filled < SINGLES_BELOW);
 }
 function ngRefresh(reset) {
   const inputs = ngInputs();
   const opts = inputs.map((x, i) => ({ value: i, label: x.value.trim() || t("ng.player", { n: i + 1 }) }));
-  const nDuos = Math.floor(inputs.length / 2);
-  duoRows($("ngDuos"), opts, nDuos, reset ? opts.map(o => o.value) : null);
-  $("ngDuos").querySelectorAll("select").forEach(s => s.onchange = () => ngRefresh());
-  const picks = readDuos($("ngDuos")).flat().map(Number);
-  const left = opts.filter(o => !picks.includes(o.value));
-  $("ngTeams").textContent = t("ng.info", { duos: nn(nDuos, "n.duo", "n.duos") }) + (left.length ? " " + t("ng.left", { names: left.map(o => o.label).join(", ") }) : "");
+  const single = ngSingles();
+  $("ngDuos").closest("fieldset").hidden = single;
+  if (single) {
+    const names = inputs.map(x => x.value.trim()).filter(Boolean);
+    $("ngTeams").textContent = t("ng.singles", { names: names.join(", ") || "–" });
+  } else {
+    const nDuos = Math.floor(inputs.length / 2);
+    duoRows($("ngDuos"), opts, nDuos, reset ? opts.map(o => o.value) : null);
+    $("ngDuos").querySelectorAll("select").forEach(s => s.onchange = () => ngRefresh());
+    const picks = readDuos($("ngDuos")).flat().map(Number);
+    const left = opts.filter(o => !picks.includes(o.value));
+    $("ngTeams").textContent = t("ng.info", { duos: nn(nDuos, "n.duo", "n.duos") }) + (left.length ? " " + t("ng.left", { names: left.map(o => o.label).join(", ") }) : "");
+  }
   const me = $("ngMe"), was = me.value;
   me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   const selfIdx = cloud.user ? inputs.findIndex(x => x.dataset.uid === cloud.user.uid) : -1;
@@ -1858,9 +1916,10 @@ $("ngCancel").onclick = () => {
 $("newGame").addEventListener("submit", async e => {
   e.preventDefault();
   const raw = ngInputs().map(x => x.value.trim());
-  const duos = readDuos($("ngDuos")).map(p => p.map(Number));
+  const single = ngSingles();
+  const duos = single ? raw.map((n, i) => n ? [i] : null).filter(Boolean) : readDuos($("ngDuos")).map(p => p.map(Number));
   const picks = duos.flat();
-  if (duos.length < 2) { $("ngMsg").textContent = t("err.minPlayers"); return; }
+  if (duos.length < 2) { $("ngMsg").textContent = t(single ? "err.min2" : "err.minPlayers"); return; }
   if (picks.some(i => !raw[i])) { $("ngMsg").textContent = t("err.names"); return; }
   if (new Set(picks).size < picks.length) { $("ngMsg").textContent = t("err.oneDuo"); return; }
   const keep = raw.map((n, i) => ({ n, i })).filter(x => x.n);
@@ -1876,7 +1935,7 @@ $("newGame").addEventListener("submit", async e => {
   ngInputs().forEach((inp, i) => {
     let uid = inp.dataset.uid; const k = pos(i);
     if (!uid && inp.value.trim() && !(meRaw != null && i === meRaw)) { // zelf getypte naam: koppelen als hij precies bij één bekende speler past
-      const n = norm(inp.value).trim(), hits = people.filter(p => norm(p.name).trim() === n || norm(p.name).split(" ")[0] === n);
+      const n = norm(inp.value).trim(), hits = people.filter(p => p.uid && (norm(p.name).trim() === n || norm(p.name).split(" ")[0] === n));
       if (hits.length === 1) uid = hits[0].uid;
     }
     if (!uid || k < 0 || !g.players[k] || (cloud.user && uid === cloud.user.uid)) return;
@@ -1884,7 +1943,7 @@ $("newGame").addEventListener("submit", async e => {
   });
   if (cloud.user) {
     try { await putOnline(g); sendInvites(g, linked); }
-    catch (err) { $("ngMsg").textContent = t("cloud.saveFail", { msg: err.message }); temp = g; }
+    catch (err) { $("ngMsg").textContent = saveFail(err); temp = g; }
   } else temp = g;
   saveLocal(); $("newGame").reset(); $("ngPlayers").innerHTML = ""; $("ngDuos").innerHTML = ""; $("newGame").hidden = true; $("newGameBtn").hidden = false;
   $("ngPlanHint").hidden = true;
@@ -2095,7 +2154,7 @@ async function saveCurrent() {
     return;
   }
   try { await putOnline(g); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
-  catch (e) { notice(t("cloud.saveFail", { msg: e.message })); }
+  catch (e) { notice(saveFail(e)); }
 }
 $("unsavedLogin").onclick = saveCurrent;
 // Niet-opgeslagen spel weggooien (na inloggen), met bevestiging
@@ -2257,14 +2316,14 @@ function openGameEdit(mode) {
   const own = isOwn(g);
   $("gameEditTitle").textContent = g.name;
   $("gameEdit").hidden = false; $("editMsg").textContent = "";
-  $("renameForm").hidden = mode !== "edit"; $("shareLink").hidden = true;
+  $("renameForm").hidden = mode !== "edit"; $("shareLink").hidden = true; $("shareOpts").hidden = true;
   $("shareInfo").hidden = mode !== "share";
   $("shareInfo").textContent = g.cloud
     ? t("share.info") + " " + (own ? t("share.own") : t("share.other", { name: g.ownerName || t("share.maker") }))
     : t("share.temp");
   setTimeout(() => $("gameEdit").scrollIntoView({ behavior: "smooth", block: "start" }), 0);
 }
-function closeGameEdit() { $("gameEdit").hidden = true; $("renameForm").hidden = true; $("shareLink").hidden = true; }
+function closeGameEdit() { $("gameEdit").hidden = true; $("renameForm").hidden = true; $("shareLink").hidden = true; $("shareOpts").hidden = true; }
 $("gameEditClose").onclick = closeGameEdit;
 function gameAction(id, act) {
   if (!selectGame(id)) return;
@@ -2294,14 +2353,18 @@ function rnAddInput(name, pid, focus) {
   const inp = playerRow($("rnPlayers"), { label: pid ? t("ng.player", { n: n + 1 }) : t("rn.newPlayer"), value: name, pid, trash: !pid, onInput: () => rnRefresh(), onTrash: () => { rnRelabel(); rnRefresh(); } });
   if (focus) { rnRefresh(); inp.focus(); }
 }
+const rnSingles = () => rnInputs().filter(x => x.value.trim()).length < SINGLES_BELOW;
 function rnRefresh(want) {
   const inputs = rnInputs();
   const opts = inputs.map((x, i) => ({ value: i, label: x.value.trim() || (x.dataset.pid ? t("ng.player", { n: i + 1 }) : t("rn.newPlayer")) }));
-  duoRows($("rnDuos"), opts, Math.floor(inputs.length / 2), want);
+  const single = rnSingles();
+  $("rnDuos").closest("fieldset").hidden = single;
+  if (single) $("rnDuos").innerHTML = "";
+  else duoRows($("rnDuos"), opts, Math.floor(inputs.length / 2), want);
   $("rnDuos").querySelectorAll("select").forEach(s => s.onchange = () => rnRefresh());
   const picks = readDuos($("rnDuos")).flat().map(Number);
   const left = opts.filter(o => !picks.includes(o.value));
-  $("rnLeft").textContent = left.length ? t("ng.left", { names: left.map(o => o.label).join(", ") }) : "";
+  $("rnLeft").textContent = single ? t("ng.singles", { names: opts.map(o => o.label).join(", ") }) : left.length ? t("ng.left", { names: left.map(o => o.label).join(", ") }) : "";
   const me = $("rnMe"), was = me.value;
   me.innerHTML = `<option value="">${esc(t("rn.nobody"))}</option>` + opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = [...me.options].some(o => o.value === was) ? was : "";
@@ -2326,11 +2389,12 @@ $("renameForm").addEventListener("submit", e => {
   if (rows.some(r => r.pid && !r.name)) { $("editMsg").textContent = t("err.existingName"); return; }
   const named = rows.filter(r => r.name);
   if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("editMsg").textContent = t("err.unique"); return; }
-  const duoIdx = readDuos($("rnDuos")).map(p => p.map(Number));
+  const rnSingle = rnSingles();
+  const duoIdx = rnSingle ? rows.filter(r => r.name).map(r => [r.i]) : readDuos($("rnDuos")).map(p => p.map(Number));
   const picks = duoIdx.flat();
   if (picks.some(i => !rows[i] || !rows[i].name)) { $("editMsg").textContent = t("err.names"); return; }
   if (new Set(picks).size < picks.length) { $("editMsg").textContent = t("err.oneDuo"); return; }
-  if (duoIdx.length < 2) { $("editMsg").textContent = t("err.twoDuos"); return; }
+  if (duoIdx.length < 2) { $("editMsg").textContent = t(rnSingle ? "err.min2" : "err.twoDuos"); return; }
   const name = $("rnName").value.trim(), meSel = $("rnMe").value, uid = cloud.user && cloud.user.uid;
   const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
   mutate(x => {
@@ -2346,6 +2410,9 @@ $("renameForm").addEventListener("submit", e => {
       }
     });
     x.teams = duoIdx.map(p => ({ members: p.map(i => idToPid[i]) })).filter(d => d.members.every(Boolean));
+    // spelen er duo's die niet meer bestaan? dan de eerste twee nieuwe duo's/spelers neerzetten
+    const known = new Set(x.teams.map(duoKey));
+    if (!x.live.duos.every(d => known.has(duoKey(d)))) { x.live.duos = clone(x.teams.slice(0, 2)); x.live.extra = []; }
     if (uid) {
       x.players.forEach(p => { if (p.uid === uid) delete p.uid; });
       if (meSel !== "" && idToPid[+meSel]) { const p = x.players.find(q => q.id === idToPid[+meSel]); if (p && !p.uid) p.uid = uid; }
@@ -2377,13 +2444,21 @@ async function shortenId(g) {
 async function shareGame() {
   let g = current(); if (!g || !g.cloud) return;
   if (!niceId(g.id) && isOwn(g)) {
-    try { g = await shortenId(g); } catch (e) { $("editMsg").textContent = t("cloud.saveFail", { msg: e.message }); }
+    try { g = await shortenId(g); } catch (e) { $("editMsg").textContent = saveFail(e); }
   }
   const url = location.origin + location.pathname + "#spel/" + g.id;
+  const msg = t("sg2.msg", { game: g.name, link: url });
   const box = $("shareLink"); box.value = url; box.hidden = false;
-  const done = () => { box.hidden = true; $("editMsg").textContent = t("share.copied"); notice(t("share.copied")); };
-  const fail = () => { box.focus(); box.select(); $("editMsg").textContent = t("share.copyFail"); };
-  try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
+  $("shareOpts").hidden = false;
+  $("shareGameWa").href = "https://wa.me/?text=" + encodeURIComponent(msg);
+  $("shareGameOther").hidden = !navigator.share;
+  $("shareGameOther").onclick = () => navigator.share({ title: g.name, text: msg }).catch(() => {});
+  $("shareGameCopy").onclick = () => {
+    const done = () => { $("editMsg").textContent = t("share.copied"); };
+    const fail = () => { box.focus(); box.select(); $("editMsg").textContent = t("share.copyFail"); };
+    try { navigator.clipboard.writeText(url).then(done, fail); } catch (e) { fail(); }
+  };
+  $("editMsg").textContent = t("sg2.pick");
 }
 
 (() => {
@@ -2589,6 +2664,8 @@ function saveRefresh(g) {
 $("reset").onclick = () => {
   const g = current(); if (!g) return;
   if (!hasScore(g)) { saveDisarm(); notice(t("saved.nothing")); return; }
+  if (g.cloud && !cloud.user) { needLogin("login.toSave"); return; }
+  if (g.cloud && !navigator.onLine) notice(t("sf.queued"));
   if (!saveArmed) {
     saveArmed = true; saveRefresh(g);
     if (!hasPlan(g)) { const gc = g.clubName || (findClub(g.club) || {}).name || ""; clubOptions($("saveClub"), gc); $("saveClubRow").hidden = false; loadClubs(); }
@@ -2623,7 +2700,7 @@ arm($("doImport"), "tr.import", "stand.lockSure", async () => {
   if (!g || g.players.length < 4) { trMsg.textContent = t("tr.bad"); return; }
   g.id = gameId(g.name); g.cloud = false; g.owner = null; g.members = []; g.updated = Date.now();
   g.players.forEach(p => delete p.uid);
-  if (cloud.user) { try { await putOnline(g); } catch (e) { temp = g; notice(t("cloud.saveFail", { msg: e.message })); } }
+  if (cloud.user) { try { await putOnline(g); } catch (e) { temp = g; notice(saveFail(e)); } }
   else temp = g;
   saveLocal(); openGame(g.id);
   trIn.value = "";
