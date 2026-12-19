@@ -148,9 +148,13 @@ service cloud.firestore {
         && uid() in get(/databases/$(database)/documents/games/$(request.resource.data.game)).data.members;
     }
 
-    // Melding "X volgt je": de volger maakt hem aan (en haalt hem weg bij ontvolgen); de ontvanger leest en sluit hem.
+    // Volgers: follownotes/<gevolgde>_<volger> bestaat zolang iemand volgt. De volger maakt hem aan (en haalt hem weg
+    // bij ontvolgen); de gevolgde leest hem (melding en lijst van volgers) en mag hem alleen als gezien markeren.
     match /follownotes/{noteId} {
       allow read, delete: if signedIn() && (resource.data.to == uid() || resource.data.from == uid());
+      allow update: if signedIn() && resource.data.to == uid()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
+        && request.resource.data.seen == true;
       allow create, update: if signedIn()
         && request.resource.data.keys().hasOnly(['to', 'from', 'fromName', 'at'])
         && request.resource.data.from == uid()

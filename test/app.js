@@ -1441,10 +1441,17 @@ async function toggleFollow(uid, name) {
   else nref.set({ to: uid, from: me.uid, fromName: (cloud.searchName || me.displayName || "").slice(0, 60), at: Date.now() }).catch(() => {});
 }
 // ---------- Meldingen: iemand volgt je ----------
-let followNotes = [];
+// follownotes/<jij>_<volger> blijft bestaan zolang iemand je volgt: zo weet de app wie je volgers zijn.
+// Na sluiten krijgt hij seen: true en verdwijnt de kaart.
+let followNotes = [], followerList = [];
+const followers = () => followerList;
 async function loadFollowNotes() {
-  followNotes = [];
-  if (cloud.user) try { followNotes = (await cloud.db.collection("follownotes").where("to", "==", cloud.user.uid).limit(20).get()).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+  followNotes = []; followerList = [];
+  if (cloud.user) try {
+    const all = (await cloud.db.collection("follownotes").where("to", "==", cloud.user.uid).limit(200).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    followerList = all.map(n => ({ uid: n.from, name: n.fromName || "?" }));
+    followNotes = all.filter(n => !n.seen);
+  } catch (e) {}
   renderFollowNotes();
 }
 function renderFollowNotes() {
@@ -1455,7 +1462,7 @@ function renderFollowNotes() {
       <div class="gbtns">${back ? `<button type="button" class="primary ok" data-id="${esc(n.id)}">${esc(t("fn.ok"))}</button>`
         : `<button type="button" class="no" data-id="${esc(n.id)}">${esc(t("fn.later"))}</button><button type="button" class="primary yes" data-id="${esc(n.id)}">${esc(t("fn.back"))}</button>`}</div></div>`;
   }).join("");
-  const done = id => { cloud.db.collection("follownotes").doc(id).delete().catch(() => {}); followNotes = followNotes.filter(x => x.id !== id); renderFollowNotes(); };
+  const done = id => { cloud.db.collection("follownotes").doc(id).update({ seen: true }).catch(() => {}); followNotes = followNotes.filter(x => x.id !== id); renderFollowNotes(); };
   box.querySelectorAll(".no,.ok").forEach(b => b.onclick = () => done(b.dataset.id));
   box.querySelectorAll(".yes").forEach(b => b.onclick = async () => {
     const n = followNotes.find(x => x.id === b.dataset.id); if (!n) return;
@@ -1668,18 +1675,21 @@ function playerRow(container, { label, value = "", pid = "", trash = false, onIn
 }
 // ---------- Suggesties bij spelersnamen: geregistreerde spelers die je volgt, je medespelers en spelers uit eerdere spellen ----------
 // Kies je een suggestie, dan wordt die speler aan zijn account gekoppeld (data-uid) en krijgt hij een uitnodiging voor het spel.
+// Suggesties: jijzelf, mensen die je volgt en je volgers.
 function suggestPeople() {
-  if (!cloud.user) return [];
+  const u = cloud.user; if (!u) return [];
   const m = new Map();
-  mates().forEach(x => m.set(x.uid, { uid: x.uid, name: x.name, why: t("sg.mate") }));
-  (cloud.follows || []).forEach(f => { if (f.uid !== cloud.user.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follow") }); });
+  m.set(u.uid, { uid: u.uid, name: (cloud.searchName || (u.displayName || "").split(" ")[0] || (u.email || "").split("@")[0]).slice(0, 24), why: t("sg.me"), me: true });
+  (cloud.follows || []).forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follow") }); });
+  followers().forEach(f => { if (f.uid !== u.uid && !m.has(f.uid)) m.set(f.uid, { uid: f.uid, name: f.name, why: t("sg.follower") }); });
   return [...m.values()];
 }
 function attachSuggest(row, inp) {
   const box = document.createElement("div"); box.className = "sugg"; box.hidden = true; row.appendChild(box);
   const tag = document.createElement("span"); tag.className = "linked"; tag.hidden = true; row.querySelector(".lt").appendChild(tag);
   const setLink = (uid, name) => {
-    inp.dataset.uid = uid || ""; tag.hidden = !uid; tag.textContent = uid ? " " + t("sg.linked") : "";
+    const self = !!(uid && cloud.user && uid === cloud.user.uid);
+    inp.dataset.uid = uid || ""; tag.hidden = !uid; tag.textContent = uid ? " " + t(self ? "sg.isMe" : "sg.linked") : "";
     if (uid) inp.dataset.linkName = name;
   };
   const show = () => {
@@ -1742,9 +1752,11 @@ function ngRefresh(reset) {
   $("ngTeams").textContent = t("ng.info", { duos: nn(nDuos, "n.duo", "n.duos") }) + (left.length ? " " + t("ng.left", { names: left.map(o => o.label).join(", ") }) : "");
   const me = $("ngMe"), was = me.value;
   me.innerHTML = opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
-  if (me.dataset.manual === "1" && opts.some(o => String(o.value) === was)) me.value = was;
+  const selfIdx = cloud.user ? inputs.findIndex(x => x.dataset.uid === cloud.user.uid) : -1;
+  if (selfIdx >= 0) { me.value = String(selfIdx); me.dataset.manual = ""; } // jezelf gekozen uit de suggesties
+  else if (me.dataset.manual === "1" && opts.some(o => String(o.value) === was)) me.value = was;
   else { const hit = opts.find(o => inputs[o.value] && isMyName(inputs[o.value].value)); me.value = hit ? String(hit.value) : (opts.some(o => String(o.value) === was) ? was : "0"); }
-  $("ngMeAuto").hidden = !(cloud.user && me.dataset.manual !== "1" && inputs[+me.value] && isMyName(inputs[+me.value].value));
+  $("ngMeAuto").hidden = !(cloud.user && me.dataset.manual !== "1" && inputs[+me.value] && (selfIdx >= 0 || isMyName(inputs[+me.value].value)));
 }
 $("ngMe").addEventListener("change", () => { $("ngMe").dataset.manual = "1"; $("ngMeAuto").hidden = true; });
 
