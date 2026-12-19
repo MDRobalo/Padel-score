@@ -600,3 +600,8 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
 .rqdone[hidden]{display:none}
 .rqdone span{color:var(--muted)}
 .rqsend:disabled{opacity:.6}
+
+.shareopts{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.shareopts[hidden]{display:none}
+.shareopts .wabtn{flex:1 1 100%}
+.shareopts button{flex:1 1 40%;padding:12px 14px;border-radius:12px;font-weight:600}
