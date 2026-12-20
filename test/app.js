@@ -799,8 +799,16 @@ async function joinGame(id) {
 // ---------- Uitnodigingen voor een spel ----------
 // invites/<spel>_<uid>: de ontvanger ziet hem op zijn startpagina en kan accepteren (spel komt in Mijn spellen) of weigeren.
 const invRef = id => cloud.db.collection("invites").doc(id);
+// In de testversie gaan er geen echte uitnodigingen uit, behalve naar de beheerder zelf
+const IS_TEST = LKEY === "padel-test-v1";
 function sendInvites(g, linked) {
   if (!cloud.user || !linked.length) return;
+  if (IS_TEST) {
+    const skip = linked.filter(x => !ADMIN_UIDS.includes(x.uid));
+    linked = linked.filter(x => ADMIN_UIDS.includes(x.uid));
+    if (skip.length) notice(t("inv2.testSkip", { names: skip.map(x => (g.players.find(p => p.id === x.player) || {}).name).join(", ") }));
+    if (!linked.length) return;
+  }
   const from = cloud.user.displayName || (cloud.user.email || "").split("@")[0] || "";
   linked.forEach(x => invRef(g.id + "_" + x.uid).set({
     to: x.uid, from: cloud.user.uid, fromName: from.slice(0, 60), game: g.id, gameName: String(g.name || "").slice(0, 60), player: x.player, at: Date.now(),
