@@ -211,7 +211,7 @@ const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur &&
 
 // ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
 // Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
-const APP_VERSION = "2026-12-20";
+const APP_VERSION = "2026-12-20b";
 let errCount = 0;
 function reportError(msg, stack) {
   try {
@@ -278,6 +278,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "main-2026-12-20b", items: ["wn.rn3"] },
   { id: "main-2026-12-20", items: ["wn.pl1"] },
   { id: "main-2026-12-19b", items: ["wn.sh1", "wn.sg1"] },
   { id: "main-2026-12-19", items: ["wn.inv3", "wn.inv4", "wn.fol2"] },
@@ -738,7 +739,8 @@ async function uploadPending() {
         if (temp && temp.id === g.id) temp = null;
         continue;
       }
-      await putOnline(g);
+      const linked = await linkKnown(g);
+      await putOnline(g); sendInvites(store.games[g.id], linked);
       if (temp && temp.id === g.id) temp = null;
       done.push(`"${g.name}"`);
     } catch (e) { notice(t("upload.fail", { name: g.name, msg: saveFail(e) })); }
@@ -785,8 +787,16 @@ async function joinGame(id) {
 // ---------- Uitnodigingen voor een spel ----------
 // invites/<spel>_<uid>: de ontvanger ziet hem op zijn startpagina en kan accepteren (spel komt in Mijn spellen) of weigeren.
 const invRef = id => cloud.db.collection("invites").doc(id);
+// In de testversie gaan er geen echte uitnodigingen uit, behalve naar de beheerder zelf
+const IS_TEST = LKEY === "padel-test-v1";
 function sendInvites(g, linked) {
   if (!cloud.user || !linked.length) return;
+  if (IS_TEST) {
+    const skip = linked.filter(x => !ADMIN_UIDS.includes(x.uid));
+    linked = linked.filter(x => ADMIN_UIDS.includes(x.uid));
+    if (skip.length) notice(t("inv2.testSkip", { names: skip.map(x => (g.players.find(p => p.id === x.player) || {}).name).join(", ") }));
+    if (!linked.length) return;
+  }
   const from = cloud.user.displayName || (cloud.user.email || "").split("@")[0] || "";
   linked.forEach(x => invRef(g.id + "_" + x.uid).set({
     to: x.uid, from: cloud.user.uid, fromName: from.slice(0, 60), game: g.id, gameName: String(g.name || "").slice(0, 60), player: x.player, at: Date.now(),
@@ -1781,7 +1791,7 @@ function playerRow(container, { label, value = "", pid = "", trash = false, onIn
   l.querySelector(".lt").textContent = label;
   const inp = l.querySelector("input"); inp.value = value;
   ["input", "change"].forEach(ev => inp.addEventListener(ev, onInput));
-  if (container.id === "ngPlayers") attachSuggest(l, inp);
+  if (container.id === "ngPlayers" || container.id === "rnPlayers") attachSuggest(l, inp);
   const tb = l.querySelector(".trash");
   if (tb) { tb.setAttribute("aria-label", t("trash", { name: value || label })); tb.onclick = e => { e.preventDefault(); l.remove(); onTrash(); }; }
   container.appendChild(l);
@@ -1827,10 +1837,11 @@ function attachSuggest(row, inp) {
     if (uid) inp.dataset.linkName = name;
   };
   const show = async () => {
-    const q = norm(inp.value).trim(), others = ngInputs().filter(x => x !== inp);
+    if (inp.disabled || !cloud.user) { box.hidden = true; return; }
+    const q = norm(inp.value).trim(), others = [...row.parentNode.querySelectorAll("input")].filter(x => x !== inp);
     const used = new Set(others.map(x => x.dataset.uid).filter(Boolean)), usedN = new Set(others.map(x => norm(x.value).trim()).filter(Boolean));
     const ok = p => (p.uid ? !used.has(p.uid) : !usedN.has(norm(p.name).trim())) && (!q || norm(p.name).includes(q));
-    let list = suggestPeople().filter(ok).slice(0, 6);
+    let list = suggestPeople().filter(p => ok(p) && (p.uid || norm(p.name).trim() !== q)).slice(0, 6); // niet precies wat er al staat
     if (q.length >= 2 && list.length < 6) { // ook andere geregistreerde spelers met die naam
       const found = await searchDirectory(q);
       if (norm(inp.value).trim() !== q) return;
@@ -1953,15 +1964,13 @@ $("newGame").addEventListener("submit", async e => {
   if (club) { g.club = club.id; g.clubName = club.name; }
   // gekoppelde spelers (gekozen uit de suggesties) krijgen hun account erbij en een uitnodiging
   const linked = [], people = suggestPeople();
-  ngInputs().forEach((inp, i) => {
+  const taken = new Set();
+  for (const [i, inp] of ngInputs().entries()) {
     let uid = inp.dataset.uid; const k = pos(i);
-    if (!uid && inp.value.trim() && !(meRaw != null && i === meRaw)) { // zelf getypte naam: koppelen als hij precies bij één bekende speler past
-      const n = norm(inp.value).trim(), hits = people.filter(p => p.uid && (norm(p.name).trim() === n || norm(p.name).split(" ")[0] === n));
-      if (hits.length === 1) uid = hits[0].uid;
-    }
-    if (!uid || k < 0 || !g.players[k] || (cloud.user && uid === cloud.user.uid)) return;
-    g.players[k].uid = uid; linked.push({ uid, player: g.players[k].id });
-  });
+    if (!uid && inp.value.trim() && cloud.user && !(meRaw != null && i === meRaw) && !isMyName(inp.value)) uid = await findAccount(inp.value); // zelf getypt: koppelen als hij precies bij één speler met account past
+    if (!uid || k < 0 || !g.players[k] || (cloud.user && uid === cloud.user.uid) || taken.has(uid)) continue;
+    taken.add(uid); g.players[k].uid = uid; linked.push({ uid, player: g.players[k].id });
+  }
   if (cloud.user) {
     try { await putOnline(g); sendInvites(g, linked); }
     catch (err) { $("ngMsg").textContent = saveFail(err); temp = g; }
@@ -2174,7 +2183,7 @@ async function saveCurrent() {
     login().then(() => { if (!cloud.user) cloud.saveTempOnLogin = false; });
     return;
   }
-  try { await putOnline(g); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
+  try { const linked = await linkKnown(g); await putOnline(g); sendInvites(store.games[g.id], linked); if (temp && temp.id === g.id) temp = null; saveLocal(); watchCurrent(); render(); notice(t("upload.done", { names: `"${g.name}"` })); }
   catch (e) { notice(saveFail(e)); }
 }
 $("unsavedLogin").onclick = saveCurrent;
@@ -2255,6 +2264,33 @@ function renderRank(g) {
 // naam → account (uid) voor spelers die niet aan een account gekoppeld zijn; alleen bij precies één geregistreerde speler met die naam
 let plHint = { uid: "", name: "" };
 const nameUid = new Map(), namePending = new Set();
+// Getypte naam → account: eerst wie je kent (medespelers, volgend, volgers), dan de zoeklijst van geregistreerde spelers.
+// Alleen bij precies één passende speler (volledige naam, of alleen de voornaam als er één woord is getypt).
+async function findAccount(name) {
+  const n = norm(name).trim(); if (n.length < 2 || !cloud.user) return null;
+  const words = n.split(/[^a-z0-9]+/).filter(Boolean); if (!words.length) return null;
+  const fits = x => { const v = norm(x).trim(); return v === n || (words.length === 1 && v.split(/[^a-z0-9]+/)[0] === n); };
+  const known = [...mates(), ...(cloud.follows || []), ...followers()].filter(x => x.uid && x.uid !== cloud.user.uid && fits(x.name));
+  const ku = [...new Set(known.map(x => x.uid))];
+  if (ku.length === 1) return ku[0];
+  if (ku.length > 1) return null;
+  try {
+    const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", [words[0].slice(0, 12)]).limit(20).get();
+    const hits = qs.docs.filter(d => d.id !== cloud.user.uid && fits(d.data().name));
+    return hits.length === 1 ? hits[0].id : null;
+  } catch (e) { return null; }
+}
+// Spelers zonder account in een spel koppelen aan hun account (niet jezelf); geeft [{uid, player}] terug voor de uitnodigingen
+async function linkKnown(g) {
+  const out = [], used = new Set(g.players.map(p => p.uid).filter(Boolean));
+  if (cloud.user) used.add(cloud.user.uid);
+  for (const p of g.players) {
+    if (p.uid || isMyName(p.name)) continue;
+    const uid = await findAccount(p.name);
+    if (uid && !used.has(uid)) { p.uid = uid; used.add(uid); out.push({ uid, player: p.id }); }
+  }
+  return out;
+}
 async function resolveNames(names) {
   if (!cloud.user) return;
   const todo = [...new Set(names.map(n => norm(n).trim()).filter(n => n.length >= 2 && !nameUid.has(n) && !namePending.has(n)))];
@@ -2262,19 +2298,7 @@ async function resolveNames(names) {
   todo.forEach(n => namePending.add(n));
   let found = false;
   for (const n of todo) {
-    let uid = null;
-    // eerst wie je al kent (medespelers, volgend, volgers), dan de zoeklijst
-    const known = [...mates(), ...(cloud.follows || []), ...followers()].filter(x => norm(x.name).trim() === n);
-    if (new Set(known.map(x => x.uid)).size === 1) uid = known[0].uid;
-    else {
-      const words = n.split(/[^a-z0-9]+/).filter(Boolean);
-      try {
-        const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", [words[0].slice(0, 12)]).limit(20).get();
-        const hits = qs.docs.map(d => ({ uid: d.id, name: norm(d.data().name).trim() }))
-          .filter(r => r.name === n || (words.length === 1 && r.name.split(/[^a-z0-9]+/)[0] === n));
-        if (hits.length === 1) uid = hits[0].uid;
-      } catch (e) {}
-    }
+    const uid = await findAccount(n);
     namePending.delete(n); nameUid.set(n, uid); if (uid) found = true;
   }
   if (found && current()) renderRank(current());
@@ -2448,6 +2472,8 @@ function openRename() {
   const g = current(); if (!g) return;
   $("rnName").value = g.name; $("rnPlayers").innerHTML = "";
   g.players.forEach(p => rnAddInput(p.name, p.id, false));
+  // spelers met een account: niet nog eens als suggestie tonen in de andere velden
+  rnInputs().forEach(inp => { const p = g.players.find(q => q.id === inp.dataset.pid); if (p && p.uid) { inp.dataset.uid = p.uid; inp.dataset.linkName = p.name; } });
   const idx = pid => g.players.findIndex(p => p.id === pid);
   const inTeams = g.teams.flatMap(d => d.members.map(idx));
   const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
@@ -2462,10 +2488,10 @@ function openRename() {
 $("rnMe").addEventListener("change", rnLock);
 $("rnAdd").onclick = () => rnAddInput("", "", true);
 $("rnCancel").onclick = () => { $("renameForm").hidden = true; closeGameEdit(); };
-$("renameForm").addEventListener("submit", e => {
+$("renameForm").addEventListener("submit", async e => {
   e.preventDefault();
   const g = current(); if (!g) return;
-  const rows = rnInputs().map((x, i) => ({ i, pid: x.dataset.pid, name: x.value.trim() }));
+  const rows = rnInputs().map((x, i) => ({ i, pid: x.dataset.pid, name: x.value.trim(), link: x.dataset.uid || "", open: !x.disabled }));
   if (rows.some(r => r.pid && !r.name)) { $("editMsg").textContent = t("err.existingName"); return; }
   const named = rows.filter(r => r.name);
   if (new Set(named.map(r => r.name.toLowerCase())).size < named.length) { $("editMsg").textContent = t("err.unique"); return; }
@@ -2490,6 +2516,15 @@ $("renameForm").addEventListener("submit", e => {
     return;
   }
   const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
+  // spelers zonder account: gekozen uit de suggesties, of herkend aan de getypte naam
+  const had = new Set(g.players.map(p => p.uid).filter(Boolean));
+  if (cloud.user) for (const r of rows) {
+    const p = r.pid && g.players.find(q => q.id === r.pid);
+    if (!r.name || !r.open || (p && p.uid) || (meSel !== "" && +meSel === r.i)) { if (p && p.uid) r.link = ""; continue; }
+    if (!r.link && !isMyName(r.name)) r.link = await findAccount(r.name) || "";
+    if (r.link === uid || had.has(r.link)) r.link = "";
+  }
+  if (current() !== g) return;
   mutate(x => {
     if (name) x.name = name;
     let next = Math.max(0, ...x.players.map(p => parseInt(String(p.id).slice(1), 10) || 0)) + 1;
@@ -2502,6 +2537,8 @@ $("renameForm").addEventListener("submit", e => {
         else { const id = "p" + next++; x.players.push({ id, name: r.name }); x.live.scores[id] = 0; idToPid[r.i] = id; }
       }
     });
+    const usedU = new Set(x.players.map(p => p.uid).filter(Boolean));
+    rows.forEach(r => { const p = r.link && x.players.find(q => q.id === idToPid[r.i]); if (p && !p.uid && !usedU.has(r.link)) { p.uid = r.link; usedU.add(r.link); } });
     x.teams = duoIdx.map(p => ({ members: p.map(i => idToPid[i]) })).filter(d => d.members.every(Boolean));
     // spelen er duo's die niet meer bestaan? dan de eerste twee nieuwe duo's/spelers neerzetten
     const known = new Set(x.teams.map(duoKey));
@@ -2512,6 +2549,11 @@ $("renameForm").addEventListener("submit", e => {
     }
   });
   $("renameForm").hidden = true;
+  const g2 = current();
+  if (g2 && g2.cloud) {
+    const linked = rows.filter(r => r.link).map(r => { const p = g2.players.find(q => q.uid === r.link); return p && { uid: r.link, player: p.id }; }).filter(Boolean);
+    if (linked.length) sendInvites(g2, linked);
+  }
   $("editMsg").textContent = added.length ? t("rn.added", { names: added.join(", ") }) : t("rn.saved");
   if (current()) $("gameEditTitle").textContent = current().name;
 });
