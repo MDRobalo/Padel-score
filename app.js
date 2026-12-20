@@ -211,7 +211,7 @@ const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur &&
 
 // ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
 // Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
-const APP_VERSION = "2026-12-19b";
+const APP_VERSION = "2026-12-20";
 let errCount = 0;
 function reportError(msg, stack) {
   try {
@@ -260,6 +260,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "main-2026-12-20", items: ["wn.pl1"] },
   { id: "main-2026-12-19b", items: ["wn.sh1", "wn.sg1"] },
   { id: "main-2026-12-19", items: ["wn.inv3", "wn.inv4", "wn.fol2"] },
   { id: "main-2026-12-18b", items: ["wn.ss1"] },
@@ -1596,6 +1597,8 @@ async function runSearch(again) {
   }).join("") : `<p class="hint">${esc(t("srch.none"))}</p>`;
   box.querySelectorAll("button[data-uid]").forEach(b => b.onclick = () => toggleFollow(b.dataset.uid, b.dataset.name));
 }
+// terug op de profielpagina: naar waar je vandaan kwam
+document.querySelector("#viewPlayer .back").addEventListener("click", e => { if (history.length > 1) { e.preventDefault(); history.back(); } });
 $("playerSearch").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => runSearch(false), 300); };
 
 // ---------- Profielen van medespelers ----------
@@ -1673,15 +1676,27 @@ function renderMates() {
     : `<p class="hint">${esc(t("mates.empty"))}</p>`;
   $("profVisible").checked = !cloud.profileHidden;
 }
+// knop Volgen / Volgend op de profielpagina; werkt voor iedere speler met een account
+function plFollowBtn(uid, name) {
+  const fb = $("plFollow"); if (!cloud.user || uid === cloud.user.uid) { fb.hidden = true; return; }
+  const on = cloud.follows.some(f => f.uid === uid);
+  fb.hidden = false; fb.textContent = t(on ? "fol.following" : "fol.follow"); fb.className = (on ? "" : "primary") + " plfollow";
+  fb.onclick = async () => { await toggleFollow(uid, name); plFollowBtn(uid, name); notice(t(on ? "fol.unfollowed" : "fol.followed", { name })); };
+}
 async function renderPlayer(uid) {
-  const m = mates().find(x => x.uid === uid) || cloud.follows.find(x => x.uid === uid), fallback = m ? m.name : "";
+  const m = mates().find(x => x.uid === uid) || cloud.follows.find(x => x.uid === uid) || followers().find(x => x.uid === uid);
+  let fallback = m ? m.name : (plHint.uid === uid ? plHint.name : "");
   $("plName").textContent = fallback; $("plAvatar").textContent = fallback.charAt(0).toUpperCase();
-  $("plBody").hidden = true; $("plMsg").textContent = t("pl.loading");
+  $("plBody").hidden = true; $("plMsg").textContent = t("pl.loading"); $("plFollow").hidden = true;
   if (!cloud.user) return;
   let p = null;
   try { const d = await profRef(uid).get(); if (d.exists) p = d.data(); } catch (e) {}
+  if (!p && !fallback) { try { const d = await dirRef(uid).get(); if (d.exists) fallback = d.data().name || ""; } catch (e) {} }
   if (location.hash !== "#speler-" + uid) return;
-  if (!p) { $("plMsg").textContent = t("pl.hidden"); return; }
+  if (!p) {
+    $("plName").textContent = fallback || "?"; $("plAvatar").textContent = (fallback || "?").charAt(0).toUpperCase();
+    plFollowBtn(uid, fallback); $("plMsg").textContent = t("pl.hiddenFollow"); return;
+  }
   const name = fallback || p.name;
   $("plName").textContent = name; $("plAvatar").textContent = name.charAt(0).toUpperCase();
   const st = p.stats || {};
@@ -1693,10 +1708,7 @@ async function renderPlayer(uid) {
   const day = d => { const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }); };
   $("plRecent").innerHTML = (p.recent || []).length ? p.recent.map(x => `<li><span>${esc(t("pl.vs", { duo: x.duo, opp: x.opp }))}<small>${esc(day(x.date))} · ${esc(x.game)}</small></span><span class="res ${x.res}">${esc(t("pl." + x.res))} ${esc(x.sc)}</span></li>`).join("")
     : `<li>${esc(t("pl.none"))}</li>`;
-  const fb = $("plFollow"), on = cloud.follows.some(f => f.uid === uid);
-  fb.hidden = !p.public || uid === cloud.user.uid;
-  fb.textContent = t(on ? "fol.following" : "fol.follow"); fb.className = on ? "" : "primary";
-  fb.onclick = async () => { await toggleFollow(uid, p.name); renderPlayer(uid); };
+  plFollowBtn(uid, name);
   $("plStatsBox").hidden = !(p.over && p.over.trend && p.over.trend.length);
   $("plStats").innerHTML = p.over ? statsHtml(p.over) : ""; if (p.over) wireChart($("plStats"), p.over.trend);
   $("plMsg").textContent = p.updated ? t("pl.updated", { d: day(p.updated) }) : "";
@@ -2200,7 +2212,8 @@ function renderRank(g) {
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
       const top = best && best.w > 0 && key(r) === key(best);
-      const nm = r.uid && cloud.user && r.uid !== cloud.user.uid ? `<a class="plink" href="#speler-${esc(r.uid)}">${esc(r.name)}</a>` : esc(r.name);
+      const ru = r.uid || (r.pl && nameUid.get(norm(r.name).trim()));
+      const nm = ru && cloud.user && ru !== cloud.user.uid ? `<a class="plink" href="#speler-${esc(ru)}" data-name="${esc(r.name)}">${esc(r.name)}</a>` : esc(r.name);
       return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${nm}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide " + (kind.startsWith("duo") ? "b-duo" : "b-spelers"); el.dataset.mode = kind;
@@ -2212,10 +2225,39 @@ function renderRank(g) {
     Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo beide");
   table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
     [{ k: "p", label: "rank.sessions" }, { k: "gp", label: "rank.played", title: "rank.playedT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
-    g.players.map(p => { const won = gc[p.id]; return { name: p.name, uid: p.uid, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
+    g.players.map(p => { const won = gc[p.id]; return { name: p.name, uid: p.uid, pl: true, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
     (a, b) => b.w - a.w || a.l - b.l, "spelers beide");
   applyRankMode();
+  w.querySelectorAll("a.plink").forEach(a => a.addEventListener("click", () => { plHint = { uid: a.getAttribute("href").slice(8), name: a.dataset.name }; }));
+  resolveNames(g.players.filter(p => !p.uid).map(p => p.name));
   $("winsHint").textContent = t("rank.hint") + (live ? t("rank.hintLive") : "");
+}
+// naam → account (uid) voor spelers die niet aan een account gekoppeld zijn; alleen bij precies één geregistreerde speler met die naam
+let plHint = { uid: "", name: "" };
+const nameUid = new Map(), namePending = new Set();
+async function resolveNames(names) {
+  if (!cloud.user) return;
+  const todo = [...new Set(names.map(n => norm(n).trim()).filter(n => n.length >= 2 && !nameUid.has(n) && !namePending.has(n)))];
+  if (!todo.length) return;
+  todo.forEach(n => namePending.add(n));
+  let found = false;
+  for (const n of todo) {
+    let uid = null;
+    // eerst wie je al kent (medespelers, volgend, volgers), dan de zoeklijst
+    const known = [...mates(), ...(cloud.follows || []), ...followers()].filter(x => norm(x.name).trim() === n);
+    if (new Set(known.map(x => x.uid)).size === 1) uid = known[0].uid;
+    else {
+      const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+      try {
+        const qs = await cloud.db.collection("directory").where("tokens", "array-contains-any", [words[0].slice(0, 12)]).limit(20).get();
+        const hits = qs.docs.map(d => ({ uid: d.id, name: norm(d.data().name).trim() }))
+          .filter(r => r.name === n || (words.length === 1 && r.name.split(/[^a-z0-9]+/)[0] === n));
+        if (hits.length === 1) uid = hits[0].uid;
+      } catch (e) {}
+    }
+    namePending.delete(n); nameUid.set(n, uid); if (uid) found = true;
+  }
+  if (found && current()) renderRank(current());
 }
 const RKEY = "padel-rank-mode";
 function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
