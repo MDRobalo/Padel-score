@@ -65,12 +65,12 @@ function makeGame(name, names, duoIdx, meIdx) {
   const players = names.map((n, i) => ({ id: "p" + (i + 1), name: n.trim() }));
   if (meIdx != null && players[meIdx] && cloud.user) players[meIdx].uid = cloud.user.uid;
   const teams = duoIdx.map(pair => ({ members: pair.map(i => players[i].id) }));
-  return {
+  return normalize({
     id: gameId((name || "").trim() || t("default.game")), name: (name || "").trim() || t("default.game"), cloud: false, owner: null, members: [],
     players, teams,
     live: { duos: clone(teams.slice(0, 2)), scores: Object.fromEntries(players.map(p => [p.id, 0])), teamScores: [0, 0], history: [], locked: false },
     sessions: [], adjust: { players: {} }, created: Date.now(), updated: Date.now(),
-  };
+  }); // normalize zet o.a. de extra wedstrijden klaar (ook zonder inloggen)
 }
 const pairOk = (d, ids) => d && Array.isArray(d.members) && (d.members.length === 1 || (d.members.length === 2 && d.members[0] !== d.members[1])) && d.members.every(id => ids.has(id));
 // minder dan 4 spelers: enkelspel, iedere speler speelt voor zichzelf
@@ -227,6 +227,24 @@ function reportError(msg, stack) {
 window.addEventListener("error", e => reportError(e.message, e.error && e.error.stack));
 window.addEventListener("unhandledrejection", e => { const r = e.reason || {}; reportError(r.message || String(r), r.stack); });
 
+// ---------- Foutmeldingen: altijd in de taal van de app (Nederlands, of Engels als dat is ingesteld) ----------
+// Korte reden voor in een melding ("Inloggen mislukt: {reden}"); Firebase en Google geven zelf Engelse teksten.
+function errText(e) {
+  const c = String((e && (e.code || e.type || e.error)) || "").replace(/^(firestore|auth)\//, ""), m = String((e && e.message) || e || "");
+  const map = {
+    "permission-denied": "er.perm", unauthenticated: "er.login", unavailable: "er.offline", "network-request-failed": "er.offline",
+    "not-found": "er.notFound", "deadline-exceeded": "er.slow", "resource-exhausted": "er.busy", "too-many-requests": "er.tooMany",
+    aborted: "er.conflict", "failed-precondition": "er.conflict", "invalid-argument": "er.invalid",
+    "popup-blocked": "er.popupBlocked", popup_failed_to_open: "er.popupBlocked", "popup-closed-by-user": "er.popupClosed", popup_closed: "er.popupClosed",
+    "cancelled-popup-request": "er.popupClosed", access_denied: "er.denied", "user-disabled": "er.disabled", "unauthorized-domain": "er.domain",
+    "requires-recent-login": "er.recent", "internal-error": "er.internal", "operation-not-allowed": "er.notAllowed",
+    "account-exists-with-different-credential": "er.otherLogin", "user-token-expired": "er.login", "invalid-credential": "er.login",
+  };
+  let k = map[c];
+  if (!k) k = !navigator.onLine || /network|offline|failed to fetch|load failed/i.test(m) ? "er.offline" : /insufficient permissions/i.test(m) ? "er.perm"
+    : /timeout|timed out/i.test(m) ? "er.slow" : /not found/i.test(m) ? "er.notFound" : "";
+  return k ? t(k) : t("er.unknown") + (c ? " (" + c + ")" : "");
+}
 // ---------- Opslaan mislukt: zeg waarom, in gewone taal ----------
 function saveFail(e) {
   const c = String((e && e.code) || ""), m = String((e && e.message) || e || "");
@@ -239,7 +257,7 @@ function saveFail(e) {
     : c.includes("invalid-argument") || /too large|exceeds the maximum/i.test(m) ? "sf.big"
     : c.includes("aborted") || c.includes("failed-precondition") ? "sf.conflict"
     : "sf.other";
-  return t(key, { msg: (c ? c.replace(/^firestore\//, "") + ": " : "") + m.slice(0, 120) });
+  return t(key, { msg: errText(e) });
 }
 // ---------- Meldingen: iemand anders heeft een sessie opgeslagen ----------
 function notifyNew(old, fresh) {
@@ -260,6 +278,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-20a", items: ["wn.pm2", "wn.rn2", "wn.try2"] },
   { id: "2026-12-19i", items: ["wn.pl1"] },
   { id: "2026-12-19h", items: ["wn.sh1", "wn.sg1", "wn.sgl1", "wn.sf1"] },
   { id: "2026-12-19f", items: ["wn.mt1", "wn.fol2"] },
@@ -403,7 +422,7 @@ async function initCloud() {
     // spellen ook op het apparaat bewaren, zodat ze na herladen meteen zichtbaar zijn
     cloud.db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
     cloud.on = true; cloud.loading = false;
-    cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: e.message })));
+    cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: errText(e) })));
     cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
     if (cfg.googleClientId) initFastLogin(cfg.googleClientId);
   } catch (e) {
@@ -426,7 +445,7 @@ function initFastLogin(clientId) {
           cloud.justSignedIn = true;
           await cloud.auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(null, r.access_token));
           cloud.loginFailed = "";
-        } catch (e) { loginTrouble(t("login.fail", { msg: e.message }), e); }
+        } catch (e) { loginTrouble(t("login.fail", { msg: errText(e) }), e); }
         if (done) done();
       },
       // venster dicht, geblokkeerd of mislukt: melden en de andere manier aanbieden
@@ -498,7 +517,7 @@ $("rqForm").addEventListener("submit", async e => {
     $("rqDone").innerHTML = `<b>${esc(t("rq.doneTitle"))}</b><span>${esc(t(autoSent ? "rq.doneMail" : "rq.doneNoMail", { email }))}</span><span class="rqtext">${esc(msg)}</span>`;
     $("rqDone").scrollIntoView({ behavior: "smooth", block: "center" });
   } catch (err) {
-    $("rqStatus").textContent = t("rq.fail", { msg: String(err.message || err).slice(0, 160) });
+    $("rqStatus").textContent = t("rq.fail", { msg: errText(err) });
   }
   btn.disabled = false;
 });
@@ -512,7 +531,7 @@ async function renderAdmin() {
   const box = $("adminBody"); box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
   let users;
   try { users = (await cloud.db.collection("users").get()).docs.map(d => ({ id: d.id, ...d.data() })); }
-  catch (err) { box.innerHTML = `<p class="hint warnmsg">${esc(t("adm.fail", { msg: err.code || err.message }))}</p>`; return; }
+  catch (err) { box.innerHTML = `<p class="hint warnmsg">${esc(t("adm.fail", { msg: errText(err) }))}</p>`; return; }
   const now = Date.now(), DAY = 864e5, lc = lang === "en" ? "en-GB" : "nl-NL";
   const when = ms => {
     if (!ms) return "–";
@@ -635,7 +654,7 @@ async function login(useFirebase) {
   catch (e) {
     if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
     else if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
-    else if (e && e.code !== "auth/cancelled-popup-request") loginTrouble(t("login.fail", { msg: e.message }), e);
+    else if (e && e.code !== "auth/cancelled-popup-request") loginTrouble(t("login.fail", { msg: errText(e) }), e);
   }
 }
 function logout() { cloud.auth.signOut(); }
@@ -647,7 +666,7 @@ async function deleteAccount() {
   try { await u.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider()); }
   catch (e) {
     if (e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) { msg(""); return false; }
-    msg(t("acct.fail", { msg: e.message })); return false;
+    msg(t("acct.fail", { msg: errText(e) })); return false;
   }
   msg(t("acct.busy"));
   try {
@@ -672,7 +691,7 @@ async function deleteAccount() {
     if (!current()) store.currentId = null;
     saveLocal();
     await u.delete();
-  } catch (e) { msg(t("acct.fail", { msg: e.message })); return false; }
+  } catch (e) { msg(t("acct.fail", { msg: errText(e) })); return false; }
   go("start"); render();
   notice(t("acct.done"));
   return true;
@@ -759,7 +778,7 @@ function watchCurrent() {
     notifyNew(store.games[id], snap.data());
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     saveLocal(); render();
-  }, e => notice(t("cloud.readFail", { msg: e.message })));
+  }, e => notice(t("cloud.readFail", { msg: errText(e) })));
 }
 async function joinGame(id) {
   if (!cloud.on) { notice(t("cloud.off")); return; }
@@ -773,7 +792,7 @@ async function joinGame(id) {
     store.games[id] = normalize({ ...snap.data(), id, cloud: true });
     openGame(id);
     notice(t("join.done", { name: store.games[id].name }));
-  } catch (e) { notice(t("join.fail", { msg: e.message })); }
+  } catch (e) { notice(t("join.fail", { msg: errText(e) })); }
 }
 // ---------- Uitnodigingen voor een spel ----------
 // invites/<spel>_<uid>: de ontvanger ziet hem op zijn startpagina en kan accepteren (spel komt in Mijn spellen) of weigeren.
@@ -783,7 +802,7 @@ function sendInvites(g, linked) {
   const from = cloud.user.displayName || (cloud.user.email || "").split("@")[0] || "";
   linked.forEach(x => invRef(g.id + "_" + x.uid).set({
     to: x.uid, from: cloud.user.uid, fromName: from.slice(0, 60), game: g.id, gameName: String(g.name || "").slice(0, 60), player: x.player, at: Date.now(),
-  }).catch(e => notice(t("inv2.sendFail", { msg: e.message }))));
+  }).catch(e => notice(t("inv2.sendFail", { msg: errText(e) }))));
   notice(t("inv2.sent", { n: linked.length, names: linked.map(x => (g.players.find(p => p.id === x.player) || {}).name).join(", ") }));
 }
 let invites = [];
@@ -1405,6 +1424,7 @@ function openSsForm(entry) {
   const gc = entry ? (entry.clubName || "") : (g.clubName || (findClub(g.club) || {}).name || "");
   $("ssClub").innerHTML = `<option value="">${esc(t("ss.noClubOpt"))}</option>` + allClubs().slice().sort((a, b) => a.name.localeCompare(b.name))
     .map(c => `<option value="${esc(c.id)}"${c.name === gc ? " selected" : ""}>${esc(c.name)}${c.city ? " · " + esc(c.city) : ""}</option>`).join("");
+  $("ssClub").closest(".field").hidden = !cloud.user; if (!cloud.user) $("ssClub").value = "";
   $("ssForm").hidden = false; $("ssBtn").hidden = true; loadClubs();
   $("ssForm").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -1753,6 +1773,7 @@ function renderGames() {
   });
   $("ngMeRow").hidden = !cloud.user;
   $("ngBookRow").hidden = !cloud.user;
+  $("ngClubRow").hidden = !cloud.user; // club kiezen alleen voor wie is ingelogd
   $("ngSaveInfo").textContent = cloud.user ? t("ng.savedOnline") : t("ng.loginWarn");
   $("ngSaveInfo").classList.toggle("warn", !cloud.user);
   $("ngSubmit").textContent = t(cloud.user ? "ng.start" : "ng.startUnsaved");
@@ -2097,7 +2118,7 @@ function renderExtraMatches(g) {
       }
       const tag = lead ? t("stand.ahead", { n: tot[i] - tot[1 - i] }) : tie ? t("stand.tie") : t("stand.games");
       d.innerHTML = `${head}<div class="tscore" aria-live="polite">${tot[i]}</div><div class="tag">${esc(tag)}</div><div class="ctrl"><button class="minus" type="button" aria-label="${esc(t("aria.minus", { name: nm }))}" ${tot[i] === 0 ? "disabled" : ""}>−</button><button class="plus" type="button" aria-label="${esc(t("aria.plus", { name: nm }))}">+</button></div>`;
-      d.querySelector(".plus").onclick = () => { mutate(x => { const mm = x.live.extra[j]; if (!mm) return; mm.teamScores[i]++; mm.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; }); x.live.history.push("x:" + j + ":" + i); }); vibrate(); };
+      d.querySelector(".plus").onclick = () => extraPlus(j, i);
       d.querySelector(".minus").onclick = () => mutate(x => {
         const mm = x.live.extra[j]; if (!mm || !(mm.teamScores[i] > 0)) return;
         mm.teamScores[i]--; mm.duos[i].members.forEach(pid => { if (x.live.scores[pid] > 0) x.live.scores[pid]--; });
@@ -2322,6 +2343,7 @@ function renderArchive(g) {
       </div>`;
     a.appendChild(el);
     if (!canEdit) { el.querySelector(".ask").remove(); el.querySelector(".editform").remove(); return; }
+    if (!cloud.user) el.querySelector(".eclub").hidden = true;
     const ask = el.querySelector(".ask"), form = el.querySelector(".editform");
     el.querySelector(".remove").onclick = () => { form.hidden = true; ask.hidden = false; };
     el.querySelector(".no").onclick = () => { ask.hidden = true; };
@@ -2404,12 +2426,35 @@ function rnRefresh(want) {
   if (single) $("rnDuos").innerHTML = "";
   else duoRows($("rnDuos"), opts, Math.floor(inputs.length / 2), want);
   $("rnDuos").querySelectorAll("select").forEach(s => s.onchange = () => rnRefresh());
+  if (!$("renameForm").hidden) setTimeout(rnLock, 0);
   const picks = readDuos($("rnDuos")).flat().map(Number);
   const left = opts.filter(o => !picks.includes(o.value));
   $("rnLeft").textContent = single ? t("ng.singles", { names: opts.map(o => o.label).join(", ") }) : left.length ? t("ng.left", { names: left.map(o => o.label).join(", ") }) : "";
   const me = $("rnMe"), was = me.value;
   me.innerHTML = `<option value="">${esc(t("rn.nobody"))}</option>` + opts.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join("");
   me.value = [...me.options].some(o => o.value === was) ? was : "";
+}
+// Wie mag wat? Zonder inloggen (eigen spel op dit apparaat) alles. Ingelogd: je eigen naam altijd;
+// de maker ook de namen van spelers zonder account, de spelnaam, nieuwe spelers en de duo's.
+const rnFull = g => !g.cloud || isOwn(g);
+function rnLock() {
+  const g = current(); if (!g) return;
+  const full = rnFull(g), mine = myPid(g), meSel = $("rnMe").value;
+  rnInputs().forEach((inp, i) => {
+    const p = g.players.find(q => q.id === inp.dataset.pid);
+    const self = !!p && (p.id === mine || (!mine && meSel !== "" && +meSel === i));
+    const ok = !p || !g.cloud || self || (full && !(p.uid && cloud.user && p.uid !== cloud.user.uid));
+    inp.disabled = !ok; inp.closest(".prow").classList.toggle("locked", !ok);
+  });
+  $("rnName").disabled = !full; $("rnAdd").hidden = !full;
+  $("rnDuos").querySelectorAll("select").forEach(s => { s.disabled = !full; });
+  $("rnMe").disabled = !!(g.cloud && mine && !full); // herkend aan je account
+  // spelers die al aan iemand anders hangen kun je niet als 'jij' kiezen
+  [...$("rnMe").options].forEach(o => { const inp = rnInputs()[+o.value], p = o.value !== "" && inp && g.players.find(q => q.id === inp.dataset.pid);
+    o.disabled = !!(g.cloud && cloud.user && p && p.uid && p.uid !== cloud.user.uid); });
+  const owner = g.ownerName || t("share.maker");
+  $("rnLockHint").hidden = !g.cloud;
+  $("rnLockHint").textContent = !g.cloud ? "" : full ? t("rn.lockOwner") : t(mine || meSel !== "" ? "rn.lockOther" : "rn.lockWho", { name: owner });
 }
 function openRename() {
   const g = current(); if (!g) return;
@@ -2419,9 +2464,14 @@ function openRename() {
   const inTeams = g.teams.flatMap(d => d.members.map(idx));
   const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
   rnRefresh([...inTeams, ...rest]);
-  const me = myPid(g); $("rnMeRow").hidden = !cloud.user; $("rnMe").value = me ? String(idx(me)) : "";
+  // jij: herkend aan je account; nog niet gekoppeld? dan aan je naam
+  let me = myPid(g);
+  if (!me && cloud.user) { const hits = g.players.filter(p => !p.uid && isMyName(p.name)); if (hits.length === 1) me = hits[0].id; }
+  $("rnMeRow").hidden = !cloud.user; $("rnMe").value = me ? String(idx(me)) : "";
   $("renameForm").hidden = false; $("editMsg").textContent = "";
+  rnLock();
 }
+$("rnMe").addEventListener("change", rnLock);
 $("rnAdd").onclick = () => rnAddInput("", "", true);
 $("rnCancel").onclick = () => { $("renameForm").hidden = true; closeGameEdit(); };
 $("renameForm").addEventListener("submit", e => {
@@ -2438,6 +2488,19 @@ $("renameForm").addEventListener("submit", e => {
   if (new Set(picks).size < picks.length) { $("editMsg").textContent = t("err.oneDuo"); return; }
   if (duoIdx.length < 2) { $("editMsg").textContent = t(rnSingle ? "err.min2" : "err.twoDuos"); return; }
   const name = $("rnName").value.trim(), meSel = $("rnMe").value, uid = cloud.user && cloud.user.uid;
+  if (!rnFull(g)) { // geen maker: alleen je eigen naam (en wie jij bent)
+    const mineRow = rows.find((r, i) => !rnInputs()[i].disabled && r.pid);
+    if (!mineRow) { $("editMsg").textContent = t("rn.pickMe"); return; }
+    const myP = mineRow.pid;
+    mutate(x => {
+      const p = x.players.find(q => q.id === myP); if (!p) return;
+      if (p.uid && p.uid !== uid) return; // van iemand anders
+      if (!p.uid && uid && !x.players.some(q => q.uid === uid)) p.uid = uid;
+      if (mineRow.name) p.name = mineRow.name;
+    });
+    $("renameForm").hidden = true; $("editMsg").textContent = t("rn.savedMine", { name: mineRow.name });
+    return;
+  }
   const added = rows.filter(r => !r.pid && r.name).map(r => r.name);
   mutate(x => {
     if (name) x.name = name;
@@ -2520,7 +2583,7 @@ async function shareGame() {
 async function deleteGame(g, fail) {
   if (!isOwn(g)) { fail(t("del.onlyOwner")); return false; }
   try { if (g.cloud) await gref(g.id).delete(); }
-  catch (e) { fail(t("del.fail", { msg: e.message })); return false; }
+  catch (e) { fail(t("del.fail", { msg: errText(e) })); return false; }
   const wasCur = store.currentId === g.id;
   if (wasCur && cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
   if (temp && temp.id === g.id) temp = null; else delete store.games[g.id];
@@ -2570,11 +2633,28 @@ document.querySelectorAll('input[name="scoreMode"]').forEach(r => r.onchange = (
 $("golden").onchange = () => { const v = $("golden").checked; mutate(x => { if (isFresh(x)) x.golden = v; }); };
 
 // ---------- Spelmodus: twee grote vlakken om te tikken ----------
+// welke wedstrijd staat in de spelmodus (0 = de eerste, 1.. = extra wedstrijden)
+let pmMatch = 0;
+function extraPlus(j, i) {
+  mutate(x => { const mm = (x.live.extra || [])[j]; if (!mm) return; mm.teamScores[i]++; mm.duos[i].members.forEach(pid => { x.live.scores[pid] = (Number(x.live.scores[pid]) || 0) + 1; }); x.live.history.push("x:" + j + ":" + i); });
+  vibrate();
+}
 function renderPlayMode(g) {
   if ($("playMode").hidden || !g) return;
-  const L = g.live, pm = padelMode(g);
+  const L = g.live, pm = padelMode(g), ex = L.extra || [];
+  if (pmMatch > ex.length) pmMatch = 0;
+  const tabs = $("pmTabs"); tabs.hidden = !ex.length;
+  tabs.innerHTML = ex.length ? [0, ...ex.map((_, j) => j + 1)].map(k => `<button type="button" data-k="${k}" aria-pressed="${k === pmMatch}">${esc(t("mt.match", { n: k + 1 }))}</button>`).join("") : "";
+  tabs.querySelectorAll("button").forEach(b => b.onclick = () => { pmMatch = +b.dataset.k; renderPlayMode(current()); });
+  const m = pmMatch ? ex[pmMatch - 1] : null;
   [0, 1].forEach(i => {
     const b = $("pm" + i), k = i ? "b" : "a";
+    if (m) {
+      b.querySelector(".pm-name").textContent = duoName(g, m.duos[i]);
+      b.querySelector(".pm-score").textContent = m.teamScores[i];
+      b.querySelector(".pm-sub").textContent = t("pm.tapGame");
+      return;
+    }
     b.querySelector(".pm-name").textContent = tname(g, i);
     b.querySelector(".pm-score").textContent = pm ? ptLabel(g, i) : L.teamScores[i];
     b.querySelector(".pm-sub").textContent = pm ? t("pd.sub", { g: L.set[k], s: setsWon(L, i), t: L.teamScores[i] }) : t("pm.tapGame");
@@ -2595,8 +2675,8 @@ function closePlayMode() {
 }
 $("playBtn").onclick = openPlayMode;
 $("pmClose").onclick = closePlayMode;
-$("pm0").onclick = () => duoPlus(0);
-$("pm1").onclick = () => duoPlus(1);
+$("pm0").onclick = () => pmMatch ? extraPlus(pmMatch - 1, 0) : duoPlus(0);
+$("pm1").onclick = () => pmMatch ? extraPlus(pmMatch - 1, 1) : duoPlus(1);
 $("pmUndo").onclick = () => { mutate(undoLast); vibrate(); };
 
 // ---------- Uitslag delen als afbeelding ----------
@@ -2710,7 +2790,7 @@ $("reset").onclick = () => {
   if (g.cloud && !navigator.onLine) notice(t("sf.queued"));
   if (!saveArmed) {
     saveArmed = true; saveRefresh(g);
-    if (!hasPlan(g)) { const gc = g.clubName || (findClub(g.club) || {}).name || ""; clubOptions($("saveClub"), gc); $("saveClubRow").hidden = false; loadClubs(); }
+    if (!hasPlan(g) && cloud.user) { const gc = g.clubName || (findClub(g.club) || {}).name || ""; clubOptions($("saveClub"), gc); $("saveClubRow").hidden = false; loadClubs(); }
     return;
   }
   const club = $("saveClubRow").hidden ? "" : $("saveClub").value;
