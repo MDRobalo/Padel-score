@@ -2476,6 +2476,8 @@ function openRename() {
   const g = current(); if (!g) return;
   $("rnName").value = g.name; $("rnPlayers").innerHTML = "";
   g.players.forEach(p => rnAddInput(p.name, p.id, false));
+  // spelers met een account: niet nog eens als suggestie tonen in de andere velden
+  rnInputs().forEach(inp => { const p = g.players.find(q => q.id === inp.dataset.pid); if (p && p.uid) { inp.dataset.uid = p.uid; inp.dataset.linkName = p.name; } });
   const idx = pid => g.players.findIndex(p => p.id === pid);
   const inTeams = g.teams.flatMap(d => d.members.map(idx));
   const rest = g.players.map((p, i) => i).filter(i => !inTeams.includes(i));
