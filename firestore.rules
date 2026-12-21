@@ -189,6 +189,12 @@ service cloud.firestore {
         allow get: if signedIn();
         // In je lijst zie je alleen spellen waar je aan meedoet.
         allow list: if signedIn() && uid() in resource.data.members;
+        // Kopie van een spel uit de gewone app: zelfde eigenaar en deelnemers, en jij doet mee.
+        allow create: if signedIn() && request.resource.data.get('copiedFrom', '') == gameId
+          && uid() in request.resource.data.members
+          && exists(/databases/$(database)/documents/games/$(gameId))
+          && get(/databases/$(database)/documents/games/$(gameId)).data.owner == request.resource.data.owner
+          && get(/databases/$(database)/documents/games/$(gameId)).data.members == request.resource.data.members;
         // Een nieuw online spel: jij bent eigenaar en enige deelnemer.
         allow create: if signedIn()
           && request.resource.data.owner == uid()

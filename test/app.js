@@ -594,6 +594,25 @@ async function renderAdmin() {
   $("adminReload").onclick = renderAdmin;
 }
 
+// Testversie: eenmalig je spellen uit de gewone app overnemen (alleen lezen daar, schrijven in testenv)
+async function copyMainGames() {
+  const u = cloud.user; if (!u) return;
+  const key = LKEY + "-kopie-" + u.uid;
+  try { if (localStorage.getItem(key)) return; } catch (e) {}
+  let n = 0, failed = 0;
+  try {
+    const qs = await cloud.db.collection("games").where("members", "array-contains", u.uid).get();
+    for (const d of qs.docs) {
+      try {
+        const ref = col("games").doc(d.id);
+        if ((await ref.get()).exists) continue;
+        await ref.set({ ...d.data(), copiedFrom: d.id }); n++;
+      } catch (e) { failed++; }
+    }
+    if (!failed) try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+    if (n) notice(t("test.copied", { n }));
+  } catch (e) { notice(t("test.copyFail", { msg: errText(e) })); }
+}
 async function trackLogin() {
   const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
   cloud.tracked = u.uid;
@@ -732,6 +751,7 @@ async function onAuth() {
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
   loadOwnProfile(); loadSocial(); loadMyPlans(); trackLogin();
+  if (IS_TEST) copyMainGames();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
