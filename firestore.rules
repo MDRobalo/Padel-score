@@ -180,5 +180,170 @@ service cloud.firestore {
     match /follows/{userId} {
       allow read, write: if signedIn() && uid() == userId;
     }
+
+    // --- Testversie: eigen gegevens onder testenv/{env} (automatisch gemaakt uit de regels hierboven) ---
+    match /testenv/{env} {
+      match /games/{gameId} {
+
+        // Wie de (onraadbare) link heeft en ingelogd is, kan het spel lezen.
+        allow get: if signedIn();
+        // In je lijst zie je alleen spellen waar je aan meedoet.
+        allow list: if signedIn() && uid() in resource.data.members;
+        // Een nieuw online spel: jij bent eigenaar en enige deelnemer.
+        allow create: if signedIn()
+          && request.resource.data.owner == uid()
+          && request.resource.data.members == [uid()];
+        // Deelnemers mogen scoren en sessies opslaan, maar de eigenaar niet veranderen.
+        // Wie nog niet meedoet, mag alleen zichzelf toevoegen (meedoen via de link).
+        // Bestaande sessies bewerken of verwijderen mag alleen de eigenaar; anderen mogen er alleen nieuwe bovenop zetten.
+        function sessionsKept() {
+          let oldS = resource.data.get('sessions', []);
+          let newS = request.resource.data.get('sessions', []);
+          return newS.size() >= oldS.size() && newS[newS.size() - oldS.size():newS.size()] == oldS;
+        }
+        // Vastgezette sessies (48 uur na opslaan) staan achteraan de lijst; lockedN zegt hoeveel.
+        // Die staart mag niemand meer wijzigen of verwijderen (ook de eigenaar niet), en lockedN kan alleen groeien.
+        function lockedKept() {
+          let oldS = resource.data.get('sessions', []);
+          let newS = request.resource.data.get('sessions', []);
+          let n = resource.data.get('lockedN', 0);
+          return request.resource.data.get('lockedN', 0) >= n
+            && (n == 0 || (n <= oldS.size() && n <= newS.size()
+              && newS[newS.size() - n:newS.size()] == oldS[oldS.size() - n:oldS.size()]));
+        }
+        allow update: if signedIn() && (
+          (uid() in resource.data.members && request.resource.data.owner == resource.data.owner
+            && (resource.data.owner == uid() || sessionsKept()) && lockedKept())
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+              && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
+              && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)
+        );
+        // Alleen de eigenaar kan het spel verwijderen.
+        allow delete: if signedIn() && resource.data.owner == uid();
+      }
+
+      // Profielen: iedereen schrijft alleen zijn eigen profiel. Lezen mag jijzelf, en medespelers
+      // (uid staat in peers) zolang het profiel niet verborgen is.
+      match /profiles/{userId} {
+        allow read: if signedIn() && (uid() == userId
+          || (resource.data.hidden == false && (uid() in resource.data.peers || resource.data.get('public', false) == true)));
+        allow create, update: if signedIn() && uid() == userId;
+        allow delete: if signedIn() && uid() == userId;
+      }
+
+      // Foutmeldingen van de app: ingelogde gebruikers mogen er een toevoegen (beperkte velden en lengte),
+      // niemand kan ze via de app lezen of wijzigen. Bekijken doe je in de Firebase-console.
+      // Foutmeldingen en inlogproblemen: iedere ingelogde gebruiker mag ze melden; alleen de beheerder mag ze lezen
+      // en oude meldingen (ouder dan 90 dagen) opruimen.
+      match /errors/{id} {
+        allow read, delete: if isAdmin();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['msg', 'stack', 'url', 'ua', 'v', 'at'])
+          && request.resource.data.msg is string && request.resource.data.msg.size() <= 400
+          && request.resource.data.stack is string && request.resource.data.stack.size() <= 1500
+          && request.resource.data.url is string && request.resource.data.url.size() <= 300
+          && request.resource.data.ua is string && request.resource.data.ua.size() <= 200
+          && request.resource.data.v is string && request.resource.data.v.size() <= 40
+          && request.resource.data.at is int;
+        allow read, update, delete: if false;
+      }
+
+      // Zoeken: wie vindbaar is, staat hier met een zelfgekozen zoeknaam. Iedere ingelogde speler mag zoeken;
+      // alleen de speler zelf mag zijn eigen vermelding aanmaken, wijzigen of verwijderen.
+      match /directory/{userId} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && uid() == userId
+          && request.resource.data.keys().hasOnly(['name', 'tokens', 'updated'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+          && request.resource.data.tokens is list && request.resource.data.tokens.size() <= 80;
+        allow delete: if signedIn() && uid() == userId;
+      }
+
+      // Clubgids: ingelogde spelers zien alle clubs en kunnen een club met boekingslink (https) toevoegen.
+      // Alleen wie een club toevoegde, kan hem wijzigen of verwijderen.
+      match /clubs/{clubId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['name', 'city', 'url', 'by', 'at'])
+          && request.resource.data.by == uid()
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60
+          && request.resource.data.city is string && request.resource.data.city.size() <= 40
+          && request.resource.data.url is string && request.resource.data.url.size() <= 300
+          && request.resource.data.url.matches('^https://[^ ]+[.][^ ]+$');
+        allow update, delete: if signedIn() && resource.data.by == uid();
+      }
+
+      // Je eigen planning (geboekte banen zonder spel): alleen voor jezelf.
+      match /plans/{userId} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
+
+      // Zoeken via contacten: per vindbare speler één document met als naam de SHA-256 van zijn e-mailadres.
+      // Alleen opvragen op die exacte hash (geen lijst), en alleen aanmaken voor je eigen, door Google bevestigde e-mailadres.
+      // Inloggen bijhouden: per gebruiker hoe vaak en wanneer. Alleen de gebruiker zelf schrijft zijn eigen document;
+      // de beheerder bekijkt het in de Firebase-console.
+      // Gebruik per gebruiker (logins, bezoeken, bezoeken per dag). Alleen de beheerder (maker van de app) mag alles lezen.
+      match /users/{userId} {
+        allow read: if signedIn() && (uid() == userId || isAdmin());
+        allow delete: if signedIn() && uid() == userId;
+        allow create, update: if signedIn() && uid() == userId
+          && request.resource.data.keys().hasOnly(['name', 'logins', 'visits', 'firstLogin', 'lastLogin', 'lastVisit', 'platform', 'days'])
+          && request.resource.data.name is string && request.resource.data.name.size() <= 60
+          && (!('days' in request.resource.data) || (request.resource.data.days is map && request.resource.data.days.size() <= 62));
+      }
+
+      // Wie je volgt: alleen voor jezelf te lezen en te wijzigen.
+      // Uitnodigingen voor een spel: alleen een deelnemer van het spel kan een ander uitnodigen.
+      // De ontvanger en de afzender kunnen de uitnodiging lezen en verwijderen (accepteren/weigeren); wijzigen kan niet.
+      match /invites/{inviteId} {
+        allow read, delete: if signedIn() && (resource.data.to == uid() || resource.data.from == uid());
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['to', 'from', 'fromName', 'game', 'gameName', 'player', 'at'])
+          && request.resource.data.from == uid()
+          && request.resource.data.to is string && request.resource.data.to != uid() && request.resource.data.to.size() <= 128
+          && request.resource.data.game is string && request.resource.data.game.size() <= 64
+          && inviteId == request.resource.data.game + '_' + request.resource.data.to
+          && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 60
+          && request.resource.data.gameName is string && request.resource.data.gameName.size() <= 60
+          && request.resource.data.player is string && request.resource.data.player.size() <= 40
+          && request.resource.data.at is number
+          && exists(/databases/$(database)/documents/testenv/$(env)/games/$(request.resource.data.game))
+          && uid() in get(/databases/$(database)/documents/testenv/$(env)/games/$(request.resource.data.game)).data.members;
+      }
+
+      // Volgers: follownotes/<gevolgde>_<volger> bestaat zolang iemand volgt. De volger maakt hem aan (en haalt hem weg
+      // bij ontvolgen); de gevolgde leest hem (melding en lijst van volgers) en mag hem alleen als gezien markeren.
+      match /follownotes/{noteId} {
+        allow read, delete: if signedIn() && (resource.data.to == uid() || resource.data.from == uid());
+        allow update: if signedIn() && resource.data.to == uid()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
+          && request.resource.data.seen == true;
+        allow create, update: if signedIn()
+          && request.resource.data.keys().hasOnly(['to', 'from', 'fromName', 'at'])
+          && request.resource.data.from == uid()
+          && request.resource.data.to is string && request.resource.data.to != uid() && request.resource.data.to.size() <= 128
+          && noteId == request.resource.data.to + '_' + uid()
+          && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 60
+          && request.resource.data.at is number;
+      }
+
+      // Verzoeken via Vragen & hulp: iedere ingelogde gebruiker kan er een indienen; alleen de beheerder leest en verwijdert ze.
+      match /requests/{id} {
+        allow read, delete: if isAdmin();
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'email', 'type', 'msg', 'at'])
+          && request.resource.data.uid == uid()
+          && request.resource.data.name is string && request.resource.data.name.size() <= 60
+          && request.resource.data.email is string && request.resource.data.email.size() <= 120
+          && request.resource.data.type is string && request.resource.data.type.size() <= 40
+          && request.resource.data.msg is string && request.resource.data.msg.size() <= 2000
+          && request.resource.data.at is number;
+      }
+
+      match /follows/{userId} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
+    }
+    // --- einde testversie ---
   }
 }
