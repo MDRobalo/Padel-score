@@ -282,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-22a", items: ["wn.ap1"] },
   { id: "2026-12-20b", items: ["wn.rn3"] },
   { id: "2026-12-20a", items: ["wn.pm2", "wn.rn2", "wn.try2"] },
   { id: "2026-12-19i", items: ["wn.pl1"] },
@@ -2041,6 +2042,7 @@ function render() {
   $("benched").textContent = bench.length ? t("stand.bench", { names: bench.map(p => p.name).join(", ") }) : "";
   const canPick = isFresh(g) && g.teams.length > 2;
   $("pickHint").hidden = !canPick;
+  $("autoPickBox").hidden = !canPick;
   const free = g.players.filter(p => !p.uid);
   if (cloud.user && g.cloud && !myPid(g) && free.length && !autoClaimed.has(g.id)) { // herkend aan je naam? dan niet vragen
     autoClaimed.add(g.id);
@@ -2204,6 +2206,36 @@ function nextRound(x) {
   L.extra = best.pairs.slice(1).map(p => ({ duos: p, teamScores: [0, 0] }));
   return best.pairs;
 }
+
+// De app kiest wie tegen wie speelt (bij meer dan 2 duo's, voordat er gescoord is):
+// zo min mogelijk dezelfde tegenstanders als eerder; bij gelijke keus toeval.
+// Passen niet alle duo's in een wedstrijd, dan rust wie het vaakst heeft gespeeld.
+function autoPick(x) {
+  const ts = clone(x.teams);
+  for (let i = ts.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ts[i], ts[j]] = [ts[j], ts[i]]; }
+  const played = {}; x.sessions.forEach(s => s.duos.forEach(d => { played[duoKey(d)] = (played[duoKey(d)] || 0) + 1; }));
+  const maxPlay = Math.min(ts.length - (ts.length % 2), 8); // hoogstens 4 wedstrijden tegelijk
+  const ds = ts.map((d, i) => ({ d, i })).sort((a, b) => (played[duoKey(a.d)] || 0) - (played[duoKey(b.d)] || 0) || a.i - b.i).slice(0, maxPlay).map(o => o.d);
+  if (ds.length < 2) return null;
+  const pk = (a, b) => [duoKey(a), duoKey(b)].sort().join("|"), cnt = {};
+  x.sessions.forEach(s => { const k = pk(s.duos[0], s.duos[1]); cnt[k] = (cnt[k] || 0) + 1; });
+  let best = null;
+  const walk = (rest, acc) => {
+    if (!rest.length) { const c = acc.reduce((n, p) => n + (cnt[pk(p[0], p[1])] || 0), 0); if (!best || c < best.c) best = { c, pairs: acc }; return; }
+    const [a, ...others] = rest;
+    others.forEach((b, i) => walk(others.filter((_, k) => k !== i), [...acc, [a, b]]));
+  };
+  walk(ds, []);
+  x.live.duos = clone(best.pairs[0]);
+  x.live.extra = best.pairs.slice(1).map(p => ({ duos: clone(p), teamScores: [0, 0] }));
+  return best.pairs;
+}
+$("autoPick").onclick = () => {
+  const g = current(); if (!g || !isFresh(g)) return;
+  let pairs = null;
+  mutate(x => { pairs = autoPick(x); });
+  if (pairs) notice(t("ap.done", { m: pairs.map(p => duoName(g, p[0]) + " – " + duoName(g, p[1])).join("; ") }));
+};
 
 const autoClaimed = new Set();
 $("claimBox").addEventListener("submit", e => {
@@ -2690,6 +2722,7 @@ function renderScoring(g, canPick) {
     const cur = pk(duoKey(L.duos[0]), duoKey(L.duos[1]));
     if (tip && pk(duoKey(tip.a), duoKey(tip.b)) === cur) tip = null;
   }
+  tip = null; // de knop 'Laat de app kiezen' vervangt dit voorstel
   if ((L.extra || []).length) tip = null; // bij meerdere wedstrijden zet de app zelf de volgende ronde klaar
   $("rotBox").hidden = !tip;
   if (tip) {

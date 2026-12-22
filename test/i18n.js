@@ -2,7 +2,7 @@
 window.PADEL_I18N = {
   nl: {
     "doc.title": "Padel Games Teller (test)",
-    "test.banner": "Testversie met nieuwe functies. Online spellen zijn dezelfde als in de gewone app.",
+    "test.banner": "Testversie met nieuwe functies. Wat je hier doet, blijft in de testversie.",
     "menu": "Menu", "menu.close": "Sluiten", "menu.profile": "Profiel", "menu.games": "Mijn spellen",
     "lang.switch": "EN", "lang.switchLabel": "Switch to English",
     "tools.players": "Spelers en duo's", "tools.share": "Deellink kopiëren", "tools.save": "Inloggen en opslaan", "tools.delete": "Spel verwijderen",
@@ -166,6 +166,7 @@ window.PADEL_I18N = {
     "wn.rn3": "Spelers en duo's aanpassen: ook hier suggesties, en spelers met een account worden herkend en uitgenodigd.",
     "inv2.testSkip": "Testversie: geen echte uitnodiging verstuurd naar {names} (wel gekoppeld aan het spel).",
     "test.copied": "Testversie: {n} spel(len) uit de gewone app overgenomen. Wijzigingen hier blijven in de testversie.", "test.copyFail": "Testversie: spellen overnemen uit de gewone app is mislukt ({msg}).",
+    "ap.btn": "🎲 Laat de app kiezen wie tegen wie speelt", "ap.done": "De app koos: {m}.", "wn.ap1": "Meer dan 2 duo's? Laat de app kiezen wie eerst tegen wie speelt.",
     "wn.title": "Nieuw in Padel Games", "wn.ok": "Top, verder",
     "wn.i1": "Menu met Profiel, Mijn spellen, Statistieken, Padelclubs en Vrienden.",
     "wn.i2": "Padelclubs: zoek een club, boek een baan en plan de sessie in; die staat open onder Sessies tot je de stand opslaat.",
@@ -287,7 +288,7 @@ window.PADEL_I18N = {
   },
   en: {
     "doc.title": "Padel Games Counter (test)",
-    "test.banner": "Test version with new features. Online games are the same as in the regular app.",
+    "test.banner": "Test version with new features. What you do here stays in the test version.",
     "menu": "Menu", "menu.close": "Close", "menu.profile": "Profile", "menu.games": "My games",
     "lang.switch": "NL", "lang.switchLabel": "Wissel naar Nederlands",
     "tools.players": "Players and duos", "tools.share": "Copy share link", "tools.save": "Sign in and save", "tools.delete": "Delete game",
@@ -451,6 +452,7 @@ window.PADEL_I18N = {
     "wn.rn3": "Changing players and duos: suggestions here too, and players with an account are recognised and invited.",
     "inv2.testSkip": "Test version: no real invitation sent to {names} (linked to the game).",
     "test.copied": "Test version: copied {n} game(s) from the main app. Changes here stay in the test version.", "test.copyFail": "Test version: copying games from the main app failed ({msg}).",
+    "ap.btn": "🎲 Let the app choose who plays whom", "ap.done": "The app chose: {m}.", "wn.ap1": "More than 2 duos? Let the app choose who plays whom first.",
     "wn.title": "New in Padel Games", "wn.ok": "Great, continue",
     "wn.i1": "Menu with Profile, My games, Statistics, Padel clubs and Friends.",
     "wn.i2": "Padel clubs: find a club, book a court and schedule the session; it stays open under Sessions until you save the score.",
