@@ -41,6 +41,10 @@ const canEditGame = g => !!g;
 const rid = (n = 20) => { const a = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s = ""; crypto.getRandomValues(new Uint8Array(n)).forEach(x => s += a[x % a.length]); return s; };
 const clone = o => JSON.parse(JSON.stringify(o));
 const LKEY = "padel-games-v2";
+// De testversie bewaart alles in een eigen deel van de database (testenv/v1/...), los van de gewone app.
+// Alleen de zoeklijst met spelers (directory) wordt gelezen uit de gewone app, nooit beschreven.
+const IS_TEST = LKEY === "padel-test-v1";
+const col = name => IS_TEST ? cloud.db.collection("testenv").doc("v1").collection(name) : cloud.db.collection(name);
 const MAX_PLAYERS = 12;
 const TRASH = `<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -211,13 +215,13 @@ const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur &&
 
 // ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
 // Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
-const APP_VERSION = "2026-12-20b";
+const APP_VERSION = "2026-12-22";
 let errCount = 0;
 function reportError(msg, stack) {
   try {
     if (errCount >= 5 || !cloud.on || !cloud.user || !cloud.db) return;
     errCount++;
-    cloud.db.collection("errors").add({
+    col("errors").add({
       msg: String(msg || "").slice(0, 400), stack: String(stack || "").slice(0, 1500),
       url: location.pathname + location.hash.replace(/#spel\/.*/, "#spel/…"), ua: navigator.userAgent.slice(0, 200),
       v: APP_VERSION, at: Date.now(),
@@ -278,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "main-2026-12-22", items: ["wn.ap1"] },
   { id: "main-2026-12-20b", items: ["wn.rn3"] },
   { id: "main-2026-12-20", items: ["wn.pl1"] },
   { id: "main-2026-12-19b", items: ["wn.sh1", "wn.sg1"] },
@@ -477,7 +482,7 @@ $("rqForm").addEventListener("submit", async e => {
   const btn = $("rqForm").querySelector(".rqsend"); btn.disabled = true; $("rqStatus").textContent = t("rq.busy");
   const reply = t("rq.auto", { name: name.split(" ")[0], type, msg }), subject = t("rq.subject", { type, name });
   if (cloud.user) {
-    try { await cloud.db.collection("requests").add({ uid: cloud.user.uid, name: name.slice(0, 60), email: email.slice(0, 120), type: type.slice(0, 40), msg: msg.slice(0, 2000), at: Date.now() }); } catch (err) {}
+    try { await col("requests").add({ uid: cloud.user.uid, name: name.slice(0, 60), email: email.slice(0, 120), type: type.slice(0, 40), msg: msg.slice(0, 2000), at: Date.now() }); } catch (err) {}
   }
   let autoSent = false;
   try {
@@ -519,7 +524,7 @@ if (/[?&]verzoek=verstuurd/.test(location.search)) {
 async function renderAdmin() {
   const box = $("adminBody"); box.innerHTML = `<p class="hint">${esc(t("ct.busy"))}</p>`;
   let users;
-  try { users = (await cloud.db.collection("users").get()).docs.map(d => ({ id: d.id, ...d.data() })); }
+  try { users = (await col("users").get()).docs.map(d => ({ id: d.id, ...d.data() })); }
   catch (err) { box.innerHTML = `<p class="hint warnmsg">${esc(t("adm.fail", { msg: errText(err) }))}</p>`; return; }
   const now = Date.now(), DAY = 864e5, lc = lang === "en" ? "en-GB" : "nl-NL";
   const when = ms => {
@@ -551,13 +556,13 @@ async function renderAdmin() {
   // verzoeken (laatste 30)
   let reqHtml;
   try {
-    const rq = (await cloud.db.collection("requests").orderBy("at", "desc").limit(30).get()).docs.map(d => d.data());
+    const rq = (await col("requests").orderBy("at", "desc").limit(30).get()).docs.map(d => d.data());
     reqHtml = rq.length ? `<ul class="alist">${rq.map(r => `<li><div class="auser"><b>${esc(r.type)} · ${esc(r.name)}</b><span class="acount">${esc(when(r.at))}</span></div><small>${esc(r.email)}</small><small class="rqtext">${esc(r.msg)}</small></li>`).join("")}</ul>` : `<p class="hint">${esc(t("adm.noRequests"))}</p>`;
   } catch (e) { reqHtml = `<p class="hint warnmsg">${esc(t("adm.errFail"))}</p>`; }
   // fouten ouder dan 90 dagen opruimen (zoals in de privacyverklaring staat)
-  cloud.db.collection("errors").where("at", "<", now - 90 * DAY).limit(100).get().then(q => q.docs.forEach(d => d.ref.delete().catch(() => {}))).catch(() => {});
+  col("errors").where("at", "<", now - 90 * DAY).limit(100).get().then(q => q.docs.forEach(d => d.ref.delete().catch(() => {}))).catch(() => {});
   let errs = [], errFail = false;
-  try { errs = (await cloud.db.collection("errors").where("at", ">=", now - 7 * DAY).limit(300).get()).docs.map(d => d.data()); } catch (e) { errFail = true; }
+  try { errs = (await col("errors").where("at", ">=", now - 7 * DAY).limit(300).get()).docs.map(d => d.data()); } catch (e) { errFail = true; }
   const dev = ua => /iPhone|iPad/.test(ua) ? "iPhone/iPad" : /Android/.test(ua) ? "Android" : t("adm.computer");
   const group = list => { const m = new Map(); list.forEach(e => { const k = String(e.msg).slice(0, 90); const g = m.get(k) || { msg: k, n: 0, last: 0, devs: new Set() }; g.n++; g.last = Math.max(g.last, e.at || 0); g.devs.add(dev(e.ua || "")); m.set(k, g); }); return [...m.values()].sort((a, b) => b.n - a.n).slice(0, 6); };
   const loginErrs = errs.filter(e => String(e.msg).startsWith("login: ")), appErrs = errs.filter(e => !String(e.msg).startsWith("login: "));
@@ -578,12 +583,31 @@ async function renderAdmin() {
   $("adminReload").onclick = renderAdmin;
 }
 
+// Testversie: eenmalig je spellen uit de gewone app overnemen (alleen lezen daar, schrijven in testenv)
+async function copyMainGames() {
+  const u = cloud.user; if (!u) return;
+  const key = LKEY + "-kopie-" + u.uid;
+  try { if (localStorage.getItem(key)) return; } catch (e) {}
+  let n = 0, failed = 0;
+  try {
+    const qs = await cloud.db.collection("games").where("members", "array-contains", u.uid).get();
+    for (const d of qs.docs) {
+      try {
+        const ref = col("games").doc(d.id);
+        if ((await ref.get()).exists) continue;
+        await ref.set({ ...d.data(), copiedFrom: d.id }); n++;
+      } catch (e) { failed++; }
+    }
+    if (!failed) try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+    if (n) notice(t("test.copied", { n }));
+  } catch (e) { notice(t("test.copyFail", { msg: errText(e) })); }
+}
 async function trackLogin() {
   const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
   cloud.tracked = u.uid;
   const signedIn = !!cloud.justSignedIn; cloud.justSignedIn = false;
   try {
-    const ref = cloud.db.collection("users").doc(u.uid), d = await ref.get(), o = d.exists ? d.data() : {}, now = Date.now();
+    const ref = col("users").doc(u.uid), d = await ref.get(), o = d.exists ? d.data() : {}, now = Date.now();
     // per dag hoe vaak de app is geopend (laatste 60 dagen), voor de grafiek op de beheerpagina
     const days = { ...(o.days && typeof o.days === "object" ? o.days : {}) }, today = dayKey(now);
     days[today] = (Number(days[today]) || 0) + 1;
@@ -614,7 +638,7 @@ function queueLoginProblem(msg, err) {
 }
 function flushLoginProblems() {
   let list = []; try { list = JSON.parse(localStorage.getItem(LP_KEY) || "[]"); localStorage.removeItem(LP_KEY); } catch (e) {}
-  list.forEach(p => cloud.db.collection("errors").add({
+  list.forEach(p => col("errors").add({
     msg: String(p.msg).slice(0, 400), stack: "", url: location.pathname, ua: navigator.userAgent.slice(0, 200), v: APP_VERSION, at: Number(p.at) || Date.now(),
   }).catch(() => {}));
 }
@@ -661,7 +685,7 @@ async function deleteAccount() {
   try {
     if (cloud.unsubList) { cloud.unsubList(); cloud.unsubList = null; }
     if (cloud.unsubGame) { cloud.unsubGame(); cloud.unsubGame = null; }
-    const qs = await cloud.db.collection("games").where("members", "array-contains", u.uid).get();
+    const qs = await col("games").where("members", "array-contains", u.uid).get();
     for (const d of qs.docs) {
       const x = d.data();
       if (x.owner === u.uid) await gref(d.id).delete();
@@ -671,10 +695,10 @@ async function deleteAccount() {
       });
     }
     clearTimeout(cloud.pubTimer);
-    await cloud.db.collection("profiles").doc(u.uid).delete().catch(() => {});
+    await col("profiles").doc(u.uid).delete().catch(() => {});
     await dirRef(u.uid).delete().catch(() => {}); await folRef(u.uid).delete().catch(() => {});
     await planRef(u.uid).delete().catch(() => {});
-    await cloud.db.collection("users").doc(u.uid).delete().catch(() => {});
+    await col("users").doc(u.uid).delete().catch(() => {});
     if (u.email) await emailRef(await mailKey(u.email)).delete().catch(() => {}); myPlans = []; try { localStorage.removeItem("padel-plans"); } catch (e) {}
     Object.keys(store.games).forEach(id => { if (store.games[id].cloud) delete store.games[id]; });
     if (!current()) store.currentId = null;
@@ -685,7 +709,7 @@ async function deleteAccount() {
   notice(t("acct.done"));
   return true;
 }
-const gref = id => cloud.db.collection("games").doc(id);
+const gref = id => col("games").doc(id);
 
 async function onAuth() {
   if (cloud.user) setTimeout(() => { loadInvites(); loadFollowNotes(); }, 800); else { invites = []; renderInvites(); followNotes = []; renderFollowNotes(); }
@@ -704,7 +728,7 @@ async function onAuth() {
     return;
   }
   notice(""); render();
-  cloud.unsubList = cloud.db.collection("games").where("members", "array-contains", cloud.user.uid)
+  cloud.unsubList = col("games").where("members", "array-contains", cloud.user.uid)
     .onSnapshot(qs => {
       // online verwijderde spellen ook hier vergeten (het open spel regelt watchCurrent zelf)
       const live = new Set(qs.docs.map(d => d.id));
@@ -716,6 +740,7 @@ async function onAuth() {
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
   loadOwnProfile(); loadSocial(); loadMyPlans(); trackLogin();
+  if (IS_TEST) copyMainGames();
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -786,9 +811,8 @@ async function joinGame(id) {
 }
 // ---------- Uitnodigingen voor een spel ----------
 // invites/<spel>_<uid>: de ontvanger ziet hem op zijn startpagina en kan accepteren (spel komt in Mijn spellen) of weigeren.
-const invRef = id => cloud.db.collection("invites").doc(id);
+const invRef = id => col("invites").doc(id);
 // In de testversie gaan er geen echte uitnodigingen uit, behalve naar de beheerder zelf
-const IS_TEST = LKEY === "padel-test-v1";
 function sendInvites(g, linked) {
   if (!cloud.user || !linked.length) return;
   if (IS_TEST) {
@@ -807,7 +831,7 @@ let invites = [];
 async function loadInvites() {
   invites = [];
   if (cloud.user) {
-    try { invites = (await cloud.db.collection("invites").where("to", "==", cloud.user.uid).limit(20).get()).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+    try { invites = (await col("invites").where("to", "==", cloud.user.uid).limit(20).get()).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
     invites = invites.filter(v => !store.games[v.game]); // al in je lijst? dan niet meer tonen
   }
   renderInvites();
@@ -1187,9 +1211,14 @@ async function loadClubs(force) {
   if (!cloud.user || (!force && Date.now() - clubsLoaded < 60e3)) return;
   clubsLoaded = Date.now();
   try {
-    const qs = await cloud.db.collection("clubs").limit(500).get();
-    userClubs = qs.docs.map(d => ({ id: "c:" + d.id, doc: d.id, name: d.data().name, city: d.data().city || "", url: d.data().url, via: hostOf(d.data().url), by: d.data().by, user: true }))
-      .filter(c => /^https:\/\//.test(c.url || ""));
+    const toClub = (d, own) => ({ id: "c:" + d.id, doc: d.id, name: d.data().name, city: d.data().city || "", url: d.data().url, via: hostOf(d.data().url), by: own ? d.data().by : "", user: true });
+    const qs = await col("clubs").limit(500).get();
+    userClubs = qs.docs.map(d => toClub(d, true));
+    if (IS_TEST) { // clubs uit de gewone app: wel tonen, niet verwijderen (alleen verbergen)
+      const have = new Set(userClubs.map(c => c.id));
+      try { (await cloud.db.collection("clubs").limit(500).get()).docs.forEach(d => { if (!have.has("c:" + d.id)) userClubs.push(toClub(d, false)); }); } catch (e) {}
+    }
+    userClubs = userClubs.filter(c => /^https:\/\//.test(c.url || ""));
   } catch (e) { userClubs = []; }
   renderBooking();
   if (!$("saveClubRow").hidden) clubOptions($("saveClub"), $("saveClub").value);
@@ -1211,7 +1240,7 @@ function renderBooking() {
     ask.querySelector(".yes").onclick = async () => {
       const c = findClub(b.dataset.id); if (!c) return;
       if (c.user && cloud.user && c.by === cloud.user.uid) { // eigen toegevoegde club: echt verwijderen
-        try { await cloud.db.collection("clubs").doc(c.doc).delete(); } catch (e) { notice(saveFail(e)); return; }
+        try { await col("clubs").doc(c.doc).delete(); } catch (e) { notice(saveFail(e)); return; }
         await loadClubs(true);
       } else setHidden([...hiddenClubs, c.id]); // standaardclub of club van een ander: alleen uit jouw lijst
       renderBooking(); notice(t("cl.removed", { name: c.name }));
@@ -1303,7 +1332,7 @@ $("addClubForm").onsubmit = async e => {
   }
   if (dup) { $("acMsg").textContent = t("cl.dup", { name: dup.name }); return; }
   try {
-    await cloud.db.collection("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
+    await col("clubs").add({ name: name.slice(0, 60), city: city.slice(0, 40), url: link.slice(0, 300), by: cloud.user.uid, at: Date.now() });
     $("acMsg").textContent = ""; $("addClubForm").reset(); $("addClubForm").hidden = true; $("acQuery").value = ""; $("addClubForm").closest("details").open = false;
     $("clubSearch").value = name; await loadClubs(true); notice(t("cl.added", { name }));
   } catch (err) { $("acMsg").textContent = saveFail(err); }
@@ -1381,7 +1410,7 @@ const whenText = (iso, dur) => {
 // Eigen planning (zonder spel): ingelogd in plans/<uid>, anders alleen op dit apparaat
 let myPlans = [];
 try { myPlans = JSON.parse(localStorage.getItem("padel-plans") || "[]"); } catch (e) { myPlans = []; }
-const planRef = uid => cloud.db.collection("plans").doc(uid);
+const planRef = uid => col("plans").doc(uid);
 async function loadMyPlans() {
   if (!cloud.user) return;
   try {
@@ -1472,8 +1501,8 @@ function renderPlanned(g) {
 // ---------- Spelers zoeken en volgen ----------
 // Iedere geregistreerde speler is standaard vindbaar: met zijn naam in directory/<uid> en (als hash) zijn e-mailadres
 // in emails/<hash>. Wie dat niet wil, zet het uit bij Instellingen › Privacy; die keuze staat in plans/<uid> (noSearch).
-const dirRef = uid => cloud.db.collection("directory").doc(uid);
-const folRef = uid => cloud.db.collection("follows").doc(uid);
+const dirRef = uid => col("directory").doc(uid); // eigen vermelding (in de testversie apart)
+const folRef = uid => col("follows").doc(uid);
 const norm = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 // Zoekcodes bij een naam: het begin van elk woord (vanaf 2 letters) en elk stukje van 3 letters,
 // zodat je een speler ook vindt als je 3 letters uit het midden van zijn naam typt ("ich" vindt Michel).
@@ -1521,7 +1550,7 @@ async function backfillFollowNotes() {
   const name = (cloud.searchName || me.displayName || "").slice(0, 60);
   for (const f of cloud.follows) {
     if (f.uid === me.uid) continue;
-    const ref = cloud.db.collection("follownotes").doc(f.uid + "_" + me.uid);
+    const ref = col("follownotes").doc(f.uid + "_" + me.uid);
     try { const d = await ref.get(); if (!d.exists) await ref.set({ to: f.uid, from: me.uid, fromName: name, at: Date.now() }); } catch (e) {}
   }
 }
@@ -1548,7 +1577,7 @@ async function toggleFollow(uid, name) {
   try { await folRef(me.uid).set({ list: cloud.follows, updated: Date.now() }); }
   catch (e) { notice(saveFail(e)); }
   // de ander krijgt een melding (met de vraag of hij terug wil volgen); ontvolgen haalt de melding weer weg
-  const nref = cloud.db.collection("follownotes").doc(uid + "_" + me.uid);
+  const nref = col("follownotes").doc(uid + "_" + me.uid);
   if (has) nref.delete().catch(() => {});
   else nref.set({ to: uid, from: me.uid, fromName: (cloud.searchName || me.displayName || "").slice(0, 60), at: Date.now() }).catch(() => {});
 }
@@ -1560,7 +1589,7 @@ const followers = () => followerList;
 async function loadFollowNotes() {
   followNotes = []; followerList = [];
   if (cloud.user) try {
-    const all = (await cloud.db.collection("follownotes").where("to", "==", cloud.user.uid).limit(200).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+    const all = (await col("follownotes").where("to", "==", cloud.user.uid).limit(200).get()).docs.map(d => ({ id: d.id, ...d.data() }));
     followerList = all.map(n => ({ uid: n.from, name: n.fromName || "?" }));
     followNotes = all.filter(n => !n.seen);
   } catch (e) {}
@@ -1574,7 +1603,7 @@ function renderFollowNotes() {
       <div class="gbtns">${back ? `<button type="button" class="primary ok" data-id="${esc(n.id)}">${esc(t("fn.ok"))}</button>`
         : `<button type="button" class="no" data-id="${esc(n.id)}">${esc(t("fn.later"))}</button><button type="button" class="primary yes" data-id="${esc(n.id)}">${esc(t("fn.back"))}</button>`}</div></div>`;
   }).join("");
-  const done = id => { cloud.db.collection("follownotes").doc(id).update({ seen: true }).catch(() => {}); followNotes = followNotes.filter(x => x.id !== id); renderFollowNotes(); };
+  const done = id => { col("follownotes").doc(id).update({ seen: true }).catch(() => {}); followNotes = followNotes.filter(x => x.id !== id); renderFollowNotes(); };
   box.querySelectorAll(".no,.ok").forEach(b => b.onclick = () => done(b.dataset.id));
   box.querySelectorAll(".yes").forEach(b => b.onclick = async () => {
     const n = followNotes.find(x => x.id === b.dataset.id); if (!n) return;
@@ -1633,7 +1662,7 @@ $("playerSearch").oninput = () => { clearTimeout(searchTimer); searchTimer = set
 // ---------- Profielen van medespelers ----------
 // Elke speler zet een samenvatting van zijn eigen resultaten in profiles/<uid>. Alleen medespelers
 // (mensen met wie je een spel deelt, "peers") mogen die lezen, en alleen als het profiel niet verborgen is.
-const profRef = uid => cloud.db.collection("profiles").doc(uid);
+const profRef = uid => col("profiles").doc(uid);
 function rankPos(g, pid) {
   // zelfde volgorde als de spelers-ranglijst: meeste gewonnen games, dan minste verloren
   const rows = g.players.map(p => {
@@ -2001,6 +2030,7 @@ function render() {
   $("benched").textContent = bench.length ? t("stand.bench", { names: bench.map(p => p.name).join(", ") }) : "";
   const canPick = isFresh(g) && g.teams.length > 2;
   $("pickHint").hidden = !canPick;
+  $("autoPickBox").hidden = !canPick;
   const free = g.players.filter(p => !p.uid);
   if (cloud.user && g.cloud && !myPid(g) && free.length && !autoClaimed.has(g.id)) { // herkend aan je naam? dan niet vragen
     autoClaimed.add(g.id);
@@ -2164,6 +2194,36 @@ function nextRound(x) {
   L.extra = best.pairs.slice(1).map(p => ({ duos: p, teamScores: [0, 0] }));
   return best.pairs;
 }
+
+// De app kiest wie tegen wie speelt (bij meer dan 2 duo's, voordat er gescoord is):
+// zo min mogelijk dezelfde tegenstanders als eerder; bij gelijke keus toeval.
+// Passen niet alle duo's in een wedstrijd, dan rust wie het vaakst heeft gespeeld.
+function autoPick(x) {
+  const ts = clone(x.teams);
+  for (let i = ts.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ts[i], ts[j]] = [ts[j], ts[i]]; }
+  const played = {}; x.sessions.forEach(s => s.duos.forEach(d => { played[duoKey(d)] = (played[duoKey(d)] || 0) + 1; }));
+  const maxPlay = Math.min(ts.length - (ts.length % 2), 8); // hoogstens 4 wedstrijden tegelijk
+  const ds = ts.map((d, i) => ({ d, i })).sort((a, b) => (played[duoKey(a.d)] || 0) - (played[duoKey(b.d)] || 0) || a.i - b.i).slice(0, maxPlay).map(o => o.d);
+  if (ds.length < 2) return null;
+  const pk = (a, b) => [duoKey(a), duoKey(b)].sort().join("|"), cnt = {};
+  x.sessions.forEach(s => { const k = pk(s.duos[0], s.duos[1]); cnt[k] = (cnt[k] || 0) + 1; });
+  let best = null;
+  const walk = (rest, acc) => {
+    if (!rest.length) { const c = acc.reduce((n, p) => n + (cnt[pk(p[0], p[1])] || 0), 0); if (!best || c < best.c) best = { c, pairs: acc }; return; }
+    const [a, ...others] = rest;
+    others.forEach((b, i) => walk(others.filter((_, k) => k !== i), [...acc, [a, b]]));
+  };
+  walk(ds, []);
+  x.live.duos = clone(best.pairs[0]);
+  x.live.extra = best.pairs.slice(1).map(p => ({ duos: clone(p), teamScores: [0, 0] }));
+  return best.pairs;
+}
+$("autoPick").onclick = () => {
+  const g = current(); if (!g || !isFresh(g)) return;
+  let pairs = null;
+  mutate(x => { pairs = autoPick(x); });
+  if (pairs) notice(t("ap.done", { m: pairs.map(p => duoName(g, p[0]) + " – " + duoName(g, p[1])).join("; ") }));
+};
 
 const autoClaimed = new Set();
 $("claimBox").addEventListener("submit", e => {
@@ -2650,6 +2710,7 @@ function renderScoring(g, canPick) {
     const cur = pk(duoKey(L.duos[0]), duoKey(L.duos[1]));
     if (tip && pk(duoKey(tip.a), duoKey(tip.b)) === cur) tip = null;
   }
+  tip = null; // de knop 'Laat de app kiezen' vervangt dit voorstel
   if ((L.extra || []).length) tip = null; // bij meerdere wedstrijden zet de app zelf de volgende ronde klaar
   $("rotBox").hidden = !tip;
   if (tip) {
