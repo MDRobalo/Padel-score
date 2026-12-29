@@ -626,4 +626,10 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
   .board.wide .who{font-size:1.05rem}
   .board.wide .pos{width:1.4em}
 }
-#rankKpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+
+@media (max-width:420px){
+  .board.wide td,.board.wide th{padding-left:3px;padding-right:3px}
+  .board.wide td .n{font-size:1.05rem}
+  .board.wide th{font-size:.62rem}
+  .board.wide .who{font-size:.98rem}
+}

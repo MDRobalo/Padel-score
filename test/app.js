@@ -282,7 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
-  { id: "2026-12-29b", items: ["wn.rk3"] },
+  { id: "2026-12-29c", items: ["wn.rk3"] },
   { id: "2026-12-22a", items: ["wn.ap1"] },
   { id: "2026-12-20b", items: ["wn.rn3"] },
   { id: "2026-12-20a", items: ["wn.pm2", "wn.rn2", "wn.try2"] },
@@ -1182,7 +1182,7 @@ function renderStart() {
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
   $("profAvatar").textContent = name.trim().charAt(0).toUpperCase();
   const s = myStats();
-  $("myKpis").innerHTML = [[s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
+  $("myKpis").innerHTML = [[s.p, "kpi.mPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
@@ -1770,7 +1770,7 @@ async function renderPlayer(uid) {
   const name = fallback || p.name;
   $("plName").textContent = name; $("plAvatar").textContent = name.charAt(0).toUpperCase();
   const st = p.stats || {};
-  $("plKpis").innerHTML = [[st.p || 0, "kpi.sessions"], [st.gp || 0, "kpi.gPlayed"], [st.w || 0, "kpi.gWon"], [st.l || 0, "kpi.gLost"]]
+  $("plKpis").innerHTML = [[st.p || 0, "kpi.mPlayed"], [st.w || 0, "kpi.gWon"], [st.l || 0, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("plPct").textContent = st.gp ? t("pl.pct", { p: Math.round(100 * st.w / st.gp) }) : "";
   $("plGames").innerHTML = (p.games || []).length ? p.games.map(x => `<li><span>${esc(x.name)}<small>${esc(nn(x.n, "n.session", "n.sessions"))}</small></span><b>${esc(t("pl.pos", { pos: x.pos, of: x.of }))}</b></li>`).join("")
@@ -2280,22 +2280,24 @@ function renderRank(g) {
   // Een game = één opgeslagen uitslag (bijv. 6-4). Punten = de getikte punten binnen die game.
   const gc = {}, pp = {}, pw = {}, pl = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; pw[p.id] = 0; pl[p.id] = 0; });
   const duos = {}; let points = 0;
-  const nd = d => ({ name: duoName(g, d), p: 0, won: 0, w: 0, l: 0 });
+  const nd = d => ({ name: duoName(g, d), p: 0, won: 0, dr: 0, lo: 0, w: 0, l: 0 });
+  const pdr = {}, plo = {}; g.players.forEach(p => { pdr[p.id] = 0; plo[p.id] = 0; });
   g.teams.forEach(d => { duos[duoKey(d)] = nd(d); });
   done.forEach(s => {
     const r = matchResult(s);
     s.duos.forEach((d, i) => {
       const k = duoKey(d), e = duos[k] || (duos[k] = nd(d));
       const n = Number(s.teamScores[i]) || 0, opp = Number(s.teamScores[1 - i]) || 0;
-      e.p++; e.w += n; e.l += opp; points += n; if (r === i) e.won++;
+      e.p++; e.w += n; e.l += opp; points += n; if (r === i) e.won++; else if (r === -1) e.dr++; else e.lo++;
       // spelers: zelf gescoorde punten zijn Voor, de punten van het andere duo Tegen
-      d.members.forEach(pid => { if (pid in pp) { pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; pl[pid] += opp; if (r === i) pw[pid]++; } });
+      d.members.forEach(pid => { if (pid in pp) { pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; pl[pid] += opp; if (r === i) pw[pid]++; else if (r === -1) pdr[pid]++; else plo[pid]++; } });
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
-  const days = new Set(done.map(s => String(s.date || "").slice(0, 10))).size;
+  // speeldagen: verschillende datums (in de eigen tijdzone), games: opgeslagen uitslagen
+  const days = new Set(done.map(s => { const d = new Date(s.date); return isNaN(d) ? "" : d.toLocaleDateString("sv"); })).size;
   const kpi = (n, k) => `<div class="kpi" data-mode="duo spelers beide"><b>${n}</b><span>${esc(t(k))}</span></div>`;
-  $("rankKpis").innerHTML = kpi(days, days === 1 ? "kpi.day" : "kpi.days") + kpi(done.length, done.length === 1 ? "kpi.game" : "kpi.games") + kpi(points, "kpi.points");
+  $("rankKpis").innerHTML = kpi(days, days === 1 ? "kpi.day" : "kpi.days") + kpi(done.length, done.length === 1 ? "kpi.game" : "kpi.games") ;
 
   // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
   const table = (title, sub, label, cols, rows, sort, kind) => {
@@ -2314,12 +2316,12 @@ function renderRank(g) {
     w.appendChild(el);
   };
   table(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"),
-    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
-    Object.values(duos), (a, b) => b.won - a.won || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "duo beide");
+    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "dr", label: "rank.dr", title: "rank.drT" }, { k: "lo", label: "rank.lo", title: "rank.loT" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
+    Object.values(duos), (a, b) => b.won - a.won || b.dr - a.dr || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "duo beide");
   table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
-    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
-    g.players.map(p => ({ name: p.name, uid: p.uid, pl: true, p: pp[p.id], won: pw[p.id], w: gc[p.id], l: pl[p.id] })),
-    (a, b) => b.won - a.won || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "spelers beide");
+    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "dr", label: "rank.dr", title: "rank.drT" }, { k: "lo", label: "rank.lo", title: "rank.loT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
+    g.players.map(p => ({ name: p.name, uid: p.uid, pl: true, p: pp[p.id], won: pw[p.id], dr: pdr[p.id], lo: plo[p.id], w: gc[p.id], l: pl[p.id] })),
+    (a, b) => b.won - a.won || b.dr - a.dr || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "spelers beide");
   applyRankMode();
   w.querySelectorAll("a.plink").forEach(a => a.addEventListener("click", () => { plHint = { uid: a.getAttribute("href").slice(8), name: a.dataset.name }; }));
   resolveNames(g.players.filter(p => !p.uid).map(p => p.name));
