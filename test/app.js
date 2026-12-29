@@ -2250,7 +2250,14 @@ function nextRound(x) {
 function rng(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) | 0; let r = Math.imul(a ^ (a >>> 15), 1 | a); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
 const hashStr = v => { let h = 2166136261; for (const c of String(v)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
 const canMix = g => g.players.length >= 4 && g.teams.every(d => d.members.length === 2);
-function planRound(x, mix, seed) {
+// Alleen de wedstrijden van vandaag tellen mee (rotatie per speeldag); eerder getoonde indelingen van deze
+// sessie (recent) krijgen een kleine straf, zodat 'Laat de app kiezen' alle mogelijkheden langsgaat.
+const recentPicks = {};
+const roundKey = m => m.map(p => [duoKey(p[0]), duoKey(p[1])].sort().join("|")).sort().join("#");
+function planRound(x, mix, seed, recent) {
+  const today = new Date().toLocaleDateString("sv");
+  x = { ...x, sessions: x.sessions.filter(s => { const d = new Date(s.date); return !isNaN(d) && d.toLocaleDateString("sv") === today; }) };
+  const rec = recent || [];
   const R = rng(seed), shuf = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const pp = (a, b) => [a, b].sort().join("|");
   const partner = {}, opp = {}, duoVs = {}, playedP = {}, playedD = {};
@@ -2284,6 +2291,7 @@ function planRound(x, mix, seed) {
         }).sort((u, v) => u.k - v.k);
         c += opts[0].k; matches.push(opts[0].m);
       }
+      { const rk = roundKey(matches), ri = rec.indexOf(rk); if (ri >= 0) c += 20 - ri; }
       if (!best || c < best.c) best = { c, matches };
     }
   } else {
@@ -2297,6 +2305,7 @@ function planRound(x, mix, seed) {
         c += (duoVs[k] || 0) * 10 + (cur.has(k) ? 40 : 0) + R() * 0.5;
         matches.push([clone(pool[i]), clone(pool[i + 1])]);
       }
+      { const rk = roundKey(matches), ri = rec.indexOf(rk); if (ri >= 0) c += 20 - ri; }
       if (!best || c < best.c) best = { c, matches };
     }
   }
@@ -2309,8 +2318,11 @@ function applyRound(x, matches) {
 $("autoPick").onclick = () => {
   const g = current(); if (!g || !isFresh(g)) return;
   const mix = canMix(g) && (g.teams.length <= 2 || $("apMix").checked), seed = Math.floor(Math.random() * 4294967295);
-  const matches = planRound(clone(g), mix, seed); if (!matches) return;
-  mutate(x => { if (!isFresh(x)) return; x.mix = mix; const m = planRound(x, mix, seed); if (m) applyRound(x, m); });
+  const rec = recentPicks[g.id] = recentPicks[g.id] || [];
+  const matches = planRound(clone(g), mix, seed, rec); if (!matches) return;
+  const snap = rec.slice();
+  rec.unshift(roundKey(matches)); rec.length = Math.min(rec.length, 6);
+  mutate(x => { if (!isFresh(x)) return; x.mix = mix; const m = planRound(x, mix, seed, snap); if (m) applyRound(x, m); });
   notice(t("ap.done", { m: matches.map(p => duoName(g, p[0]) + " – " + duoName(g, p[1])).join("; ") }));
 };
 $("apMix").onchange = () => { const g = current(); if (g && isFresh(g)) mutate(x => { x.mix = $("apMix").checked; if (!x.mix) { x.live.duos = clone(x.teams.slice(0, 2)); x.live.extra = []; normalize(x); } }); };
