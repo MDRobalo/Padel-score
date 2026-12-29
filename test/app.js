@@ -282,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-29a", items: ["wn.rk2"] },
   { id: "2026-12-22a", items: ["wn.ap1"] },
   { id: "2026-12-20b", items: ["wn.rn3"] },
   { id: "2026-12-20a", items: ["wn.pm2", "wn.rn2", "wn.try2"] },
