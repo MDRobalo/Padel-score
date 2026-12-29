@@ -12,8 +12,8 @@ service cloud.firestore {
 
       // Wie de (onraadbare) link heeft en ingelogd is, kan het spel lezen.
       allow get: if signedIn();
-      // In je lijst zie je alleen spellen waar je aan meedoet.
-      allow list: if signedIn() && uid() in resource.data.members;
+      // In je lijst zie je spellen waar je aan meedoet, of waarin je als speler met je account staat (uids).
+      allow list: if signedIn() && (uid() in resource.data.members || uid() in resource.data.get('uids', []));
       // Een nieuw online spel: jij bent eigenaar en enige deelnemer.
       allow create: if signedIn()
         && request.resource.data.owner == uid()
@@ -188,8 +188,8 @@ service cloud.firestore {
 
         // Wie de (onraadbare) link heeft en ingelogd is, kan het spel lezen.
         allow get: if signedIn();
-        // In je lijst zie je alleen spellen waar je aan meedoet.
-        allow list: if signedIn() && uid() in resource.data.members;
+        // In je lijst zie je spellen waar je aan meedoet, of waarin je als speler met je account staat (uids).
+        allow list: if signedIn() && (uid() in resource.data.members || uid() in resource.data.get('uids', []));
         // Kopie van een spel uit de gewone app (bij elke nieuwe testversie opnieuw): precies gelijk aan het
         // spel in de gewone app, op copiedFrom/copiedAt na, en jij doet daar mee.
         function isMainCopy() {
