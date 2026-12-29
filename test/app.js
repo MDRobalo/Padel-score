@@ -99,15 +99,15 @@ function normalize(g) {
   g.live.locked = false; // vastzetten van de stand bestaat niet meer
   // Bij 4 of meer duo's spelen er meerdere wedstrijden tegelijk: live.extra = [{ duos:[a,b], teamScores:[x,y] }]
   {
-    const used = new Set(g.live.duos.map(duoKey)), known = new Set(g.teams.map(duoKey)), ex = [];
+    const usedP = new Set(g.live.duos.flatMap(d => d.members)), known = new Set(g.teams.map(duoKey)), ex = [];
     (Array.isArray(g.live.extra) ? g.live.extra : []).forEach(m => {
       if (!m || !twoOk(m.duos)) return;
-      const ks = m.duos.map(duoKey);
-      if (!ks.every(k => known.has(k) && !used.has(k))) return;
-      ks.forEach(k => used.add(k));
+      const ps = m.duos.flatMap(d => d.members);
+      if (ps.some(p => usedP.has(p)) || (!g.mix && !m.duos.every(d => known.has(duoKey(d))))) return;
+      ps.forEach(p => usedP.add(p));
       ex.push({ duos: clone(m.duos), teamScores: [0, 1].map(i => Number((m.teamScores || [])[i]) || 0) });
     });
-    const free = g.teams.filter(d => !used.has(duoKey(d)));
+    const free = g.mix ? [] : g.teams.filter(d => d.members.every(p => !usedP.has(p)));
     while (free.length >= 2 && ex.length < 3) ex.push({ duos: clone([free.shift(), free.shift()]), teamScores: [0, 0] });
     g.live.extra = ex;
   }
@@ -282,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-29e", items: ["wn.mix1"] },
   { id: "2026-12-29d", items: ["wn.rk3", "wn.aj1"] },
   { id: "2026-12-22a", items: ["wn.ap1"] },
   { id: "2026-12-20b", items: ["wn.rn3"] },
@@ -2070,9 +2071,13 @@ function render() {
   const bench = g.players.filter(p => !inPlay.includes(p.id));
   $("benched").hidden = !bench.length;
   $("benched").textContent = bench.length ? t("stand.bench", { names: bench.map(p => p.name).join(", ") }) : "";
-  const canPick = isFresh(g) && g.teams.length > 2;
+  const canPick = isFresh(g) && g.teams.length > 2 && !g.mix; // keuzelijst met vaste duo's
   $("pickHint").hidden = !canPick;
-  $("autoPickBox").hidden = !canPick;
+  const showAp = isFresh(g) && (g.teams.length > 2 || canMix(g));
+  $("autoPickBox").hidden = !showAp;
+  $("apMixRow").hidden = !(showAp && canMix(g) && g.teams.length > 2); // bij 4 spelers altijd mixen
+  $("apMix").checked = !!g.mix;
+  renderMixPick(g);
   const free = g.players.filter(p => !p.uid);
   if (cloud.user && g.cloud && !myPid(g) && free.length && !autoClaimed.has(g.id)) { // herkend aan je naam? dan niet vragen
     autoClaimed.add(g.id);
@@ -2180,7 +2185,7 @@ function renderExtraMatches(g) {
       const tot = m.teamScores, lead = tot[i] > tot[1 - i], tie = tot[0] === tot[1] && tot[0] > 0, nm = duoName(g, m.duos[i]);
       const d = document.createElement("div"); d.className = "team" + (lead ? " lead" : "");
       let head = `<div class="tname">${esc(nm)}</div>`;
-      if (fresh) {
+      if (fresh && !g.mix) { // bij wisselende duo's geen keuzelijst met vaste duo's
         const mine = duoKey(m.duos[i]);
         const opts = g.teams.map(x => `<option value="${esc(duoKey(x))}"${duoKey(x) === mine ? " selected" : ""}>${esc(duoName(g, x))}</option>`).join("");
         head = `<div class="tpickwrap"><div class="tname">${esc(nm)} <span class="caret" aria-hidden="true">▾</span></div><select class="duosel" aria-label="${esc(t("aria.pickDuo", { n: i + 1 }))}">${opts}</select></div>`;
@@ -2237,35 +2242,93 @@ function nextRound(x) {
   return best.pairs;
 }
 
-// De app kiest wie tegen wie speelt (bij meer dan 2 duo's, voordat er gescoord is):
-// zo min mogelijk dezelfde tegenstanders als eerder; bij gelijke keus toeval.
-// Passen niet alle duo's in een wedstrijd, dan rust wie het vaakst heeft gespeeld.
-function autoPick(x) {
-  const ts = clone(x.teams);
-  for (let i = ts.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ts[i], ts[j]] = [ts[j], ts[i]]; }
-  const played = {}; x.sessions.forEach(s => s.duos.forEach(d => { played[duoKey(d)] = (played[duoKey(d)] || 0) + 1; }));
-  const maxPlay = Math.min(ts.length - (ts.length % 2), 8); // hoogstens 4 wedstrijden tegelijk
-  const ds = ts.map((d, i) => ({ d, i })).sort((a, b) => (played[duoKey(a.d)] || 0) - (played[duoKey(b.d)] || 0) || a.i - b.i).slice(0, maxPlay).map(o => o.d);
-  if (ds.length < 2) return null;
-  const pk = (a, b) => [duoKey(a), duoKey(b)].sort().join("|"), cnt = {};
-  x.sessions.forEach(s => { const k = pk(s.duos[0], s.duos[1]); cnt[k] = (cnt[k] || 0) + 1; });
+// ---------- De app kiest wie tegen wie speelt ----------
+// Vaste duo's: zo min mogelijk dezelfde duo's tegen elkaar. Wisselende duo's (mixen): ook de partners wisselen,
+// zo min mogelijk dezelfde partner en tegenstanders. Wie het minst heeft gespeeld, speelt eerst.
+// Nooit de indeling die er nu al staat (tenzij het niet anders kan). Toeval met een vaste start (seed),
+// zodat de berekening lokaal en online precies hetzelfde uitkomt.
+function rng(seed) { let a = (seed >>> 0) || 1; return () => { a = (a + 0x6D2B79F5) | 0; let r = Math.imul(a ^ (a >>> 15), 1 | a); r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r; return ((r ^ (r >>> 14)) >>> 0) / 4294967296; }; }
+const hashStr = v => { let h = 2166136261; for (const c of String(v)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+const canMix = g => g.players.length >= 4 && g.teams.every(d => d.members.length === 2);
+function planRound(x, mix, seed) {
+  const R = rng(seed), shuf = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const pp = (a, b) => [a, b].sort().join("|");
+  const partner = {}, opp = {}, duoVs = {}, playedP = {}, playedD = {};
+  x.sessions.forEach(s => {
+    s.duos.forEach(d => {
+      playedD[duoKey(d)] = (playedD[duoKey(d)] || 0) + 1;
+      d.members.forEach(m => { playedP[m] = (playedP[m] || 0) + 1; });
+      if (d.members.length === 2) { const k = pp(d.members[0], d.members[1]); partner[k] = (partner[k] || 0) + 1; }
+    });
+    const [a, b] = s.duos; if (!a || !b) return;
+    a.members.forEach(m => b.members.forEach(n => { const k = pp(m, n); opp[k] = (opp[k] || 0) + 1; }));
+    const k = pp(duoKey(a), duoKey(b)); duoVs[k] = (duoVs[k] || 0) + 1;
+  });
+  const L = x.live, cur = new Set([L.duos, ...(L.extra || []).map(m => m.duos)].map(m => pp(duoKey(m[0]), duoKey(m[1]))));
   let best = null;
-  const walk = (rest, acc) => {
-    if (!rest.length) { const c = acc.reduce((n, p) => n + (cnt[pk(p[0], p[1])] || 0), 0); if (!best || c < best.c) best = { c, pairs: acc }; return; }
-    const [a, ...others] = rest;
-    others.forEach((b, i) => walk(others.filter((_, k) => k !== i), [...acc, [a, b]]));
-  };
-  walk(ds, []);
-  x.live.duos = clone(best.pairs[0]);
-  x.live.extra = best.pairs.slice(1).map(p => ({ duos: clone(p), teamScores: [0, 0] }));
-  return best.pairs;
+  if (mix) {
+    const ids = x.players.map(p => p.id), n = Math.min(Math.floor(ids.length / 4) * 4, 16);
+    if (n < 4) return null;
+    for (let it = 0; it < 400; it++) {
+      const pool = shuf(shuf(ids).sort((a, b) => (playedP[a] || 0) - (playedP[b] || 0)).slice(0, n));
+      const matches = []; let c = 0;
+      for (let i = 0; i < n; i += 4) {
+        const [a, b, e, f] = pool.slice(i, i + 4);
+        const opts = [[[a, b], [e, f]], [[a, e], [b, f]], [[a, f], [b, e]]].map(([d1, d2]) => {
+          const ord = d => d.slice().sort((p, q) => ids.indexOf(p) - ids.indexOf(q));
+          const m = [{ members: ord(d1) }, { members: ord(d2) }];
+          let k = ((partner[pp(d1[0], d1[1])] || 0) + (partner[pp(d2[0], d2[1])] || 0)) * 10;
+          d1.forEach(p => d2.forEach(q => { k += (opp[pp(p, q)] || 0) * 2; }));
+          if (cur.has(pp(duoKey(m[0]), duoKey(m[1])))) k += 40;
+          return { k: k + R() * 0.5, m };
+        }).sort((u, v) => u.k - v.k);
+        c += opts[0].k; matches.push(opts[0].m);
+      }
+      if (!best || c < best.c) best = { c, matches };
+    }
+  } else {
+    const ds = x.teams.filter(d => d.members.length), n = Math.min(ds.length - (ds.length % 2), 8);
+    if (n < 2) return null;
+    for (let it = 0; it < 300; it++) {
+      const pool = shuf(shuf(ds).sort((a, b) => (playedD[duoKey(a)] || 0) - (playedD[duoKey(b)] || 0)).slice(0, n));
+      const matches = []; let c = 0;
+      for (let i = 0; i < n; i += 2) {
+        const k = pp(duoKey(pool[i]), duoKey(pool[i + 1]));
+        c += (duoVs[k] || 0) * 10 + (cur.has(k) ? 40 : 0) + R() * 0.5;
+        matches.push([clone(pool[i]), clone(pool[i + 1])]);
+      }
+      if (!best || c < best.c) best = { c, matches };
+    }
+  }
+  return best ? best.matches : null;
+}
+function applyRound(x, matches) {
+  x.live.duos = clone(matches[0]);
+  x.live.extra = matches.slice(1).map(m => ({ duos: clone(m), teamScores: [0, 0] }));
 }
 $("autoPick").onclick = () => {
   const g = current(); if (!g || !isFresh(g)) return;
-  let pairs = null;
-  mutate(x => { pairs = autoPick(x); });
-  if (pairs) notice(t("ap.done", { m: pairs.map(p => duoName(g, p[0]) + " – " + duoName(g, p[1])).join("; ") }));
+  const mix = canMix(g) && (g.teams.length <= 2 || $("apMix").checked), seed = Math.floor(Math.random() * 4294967295);
+  const matches = planRound(clone(g), mix, seed); if (!matches) return;
+  mutate(x => { if (!isFresh(x)) return; x.mix = mix; const m = planRound(x, mix, seed); if (m) applyRound(x, m); });
+  notice(t("ap.done", { m: matches.map(p => duoName(g, p[0]) + " – " + duoName(g, p[1])).join("; ") }));
 };
+$("apMix").onchange = () => { const g = current(); if (g && isFresh(g)) mutate(x => { x.mix = $("apMix").checked; if (!x.mix) { x.live.duos = clone(x.teams.slice(0, 2)); x.live.extra = []; normalize(x); } }); };
+// 4 spelers: zelf een van de drie mogelijke duo-indelingen kiezen
+function renderMixPick(g) {
+  const box = $("mixPick"), on = isFresh(g) && g.players.length === 4 && canMix(g);
+  box.hidden = !on; if (!on) { box.innerHTML = ""; return; }
+  const [a, b, e, f] = g.players.map(p => p.id), curK = [duoKey(g.live.duos[0]), duoKey(g.live.duos[1])].sort().join("|");
+  const opts = [[[a, b], [e, f]], [[a, e], [b, f]], [[a, f], [b, e]]].map(([d1, d2]) => [{ members: d1 }, { members: d2 }]);
+  box.innerHTML = `<span class="mplabel">${esc(t("ap.pick4"))}</span>` + opts.map((m, i) => {
+    const k = [duoKey(m[0]), duoKey(m[1])].sort().join("|");
+    return `<button type="button" data-i="${i}" aria-pressed="${k === curK}">${esc(duoName(g, m[0]))}<small>${esc(t("ap.vs"))}</small>${esc(duoName(g, m[1]))}</button>`;
+  }).join("");
+  box.querySelectorAll("button").forEach(btn => btn.onclick = () => {
+    const m = opts[+btn.dataset.i];
+    mutate(x => { if (!isFresh(x)) return; x.mix = true; x.live.duos = clone(m); x.live.extra = []; });
+  });
+}
 
 const autoClaimed = new Set();
 $("claimBox").addEventListener("submit", e => {
@@ -2883,12 +2946,15 @@ function newSession(pickedClub) {
     x.players.forEach(p => L.scores[p.id] = 0);
     L.teamScores = [0, 0]; L.history = []; L.locked = false;
     (L.extra || []).forEach(m => { m.teamScores = [0, 0]; });
-    if (any || extraS.length) round = nextRound(x);
+    if (any || extraS.length) {
+      if (x.mix && canMix(x)) { const m = planRound(x, true, hashStr(x.id + ":" + x.sessions.length)); if (m) { applyRound(x, m); round = m; } }
+      else round = nextRound(x);
+    }
     L.pts = { a: 0, b: 0 }; L.set = { a: 0, b: 0 }; L.sets = [];
   });
   if (usedPlan) { myPlans = myPlans.filter(p => p.id !== usedPlan); saveMyPlans(); }
   const gN = current();
-  notice(!had ? t("saved.nothing") : (round && gN ? t("mt.next", { list: round.map(p => duoName(gN, p[0]) + " – " + duoName(gN, p[1])).join(" · ") })
+  notice(!had ? t("saved.nothing") : (round && gN ? t(gN.mix ? "mt.nextMix" : "mt.next", { list: round.map(p => duoName(gN, p[0]) + " – " + duoName(gN, p[1])).join(" · ") })
     : (g0 && g0.cloud ? t("saved.session") : t("saved.sessionTemp"))));
 }
 // Sessie opslaan vraagt om bevestiging: eerst tikken toont de eindstand, nog een keer tikken slaat op.

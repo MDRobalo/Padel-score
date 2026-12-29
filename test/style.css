@@ -633,3 +633,13 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
   .board.wide th{font-size:.62rem}
   .board.wide .who{font-size:.98rem}
 }
+
+.mixpick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;align-items:stretch}
+.mixpick[hidden]{display:none}
+.mixpick .mplabel{flex:1 1 100%;font-size:.85rem;color:var(--muted)}
+.mixpick button{flex:1 1 30%;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 6px;border-radius:12px;font-weight:600;font-size:.85rem;line-height:1.2}
+.mixpick button small{font-weight:400;color:var(--muted)}
+.mixpick button[aria-pressed="true"]{background:var(--court);color:#fff;border-color:var(--court)}
+.mixpick button[aria-pressed="true"] small{color:#dfe}
+.apmix{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:.9rem}
+.apmix[hidden]{display:none}
