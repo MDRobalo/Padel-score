@@ -215,7 +215,7 @@ const setsText = (sets, cur) => [...sets.map(x => x.a + "–" + x.b), ...(cur &&
 
 // ---------- Foutmeldingen: fouten in de app worden (zonder persoonsgegevens) opgeslagen in Firebase ----------
 // Alleen voor ingelogde gebruikers, hooguit 5 per bezoek. De beheerder leest ze in de Firebase-console (collectie "errors").
-const APP_VERSION = "2026-12-22";
+const APP_VERSION = "2026-12-29";
 let errCount = 0;
 function reportError(msg, stack) {
   try {
@@ -282,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "main-2026-12-29", items: ["wn.rk3", "wn.aj1"] },
   { id: "main-2026-12-22", items: ["wn.ap1"] },
   { id: "main-2026-12-20b", items: ["wn.rn3"] },
   { id: "main-2026-12-20", items: ["wn.pl1"] },
@@ -583,22 +584,21 @@ async function renderAdmin() {
   $("adminReload").onclick = renderAdmin;
 }
 
-// Testversie: eenmalig je spellen uit de gewone app overnemen (alleen lezen daar, schrijven in testenv)
+// Testversie: bij elke nieuwe testversie een verse kopie van je spellen en wie je volgt uit de gewone app
+// (daar alleen lezen, schrijven in testenv). Spellen die alleen in de testversie bestaan blijven staan.
 async function copyMainGames() {
   const u = cloud.user; if (!u) return;
-  const key = LKEY + "-kopie-" + u.uid;
-  try { if (localStorage.getItem(key)) return; } catch (e) {}
+  const key = LKEY + "-kopie-" + u.uid, build = BUILDS[0].id;
+  try { if (localStorage.getItem(key) === build) return; } catch (e) {}
   let n = 0, failed = 0;
   try {
     const qs = await cloud.db.collection("games").where("members", "array-contains", u.uid).get();
     for (const d of qs.docs) {
-      try {
-        const ref = col("games").doc(d.id);
-        if ((await ref.get()).exists) continue;
-        await ref.set({ ...d.data(), copiedFrom: d.id }); n++;
-      } catch (e) { failed++; }
+      try { await col("games").doc(d.id).set({ ...d.data(), copiedFrom: d.id, copiedAt: Date.now() }); n++; }
+      catch (e) { failed++; }
     }
-    if (!failed) try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+    try { const f = await cloud.db.collection("follows").doc(u.uid).get(); if (f.exists) await col("follows").doc(u.uid).set(f.data()); } catch (e) {}
+    if (!failed) try { localStorage.setItem(key, build); } catch (e) {}
     if (n) notice(t("test.copied", { n }));
   } catch (e) { notice(t("test.copyFail", { msg: errText(e) })); }
 }
@@ -740,7 +740,7 @@ async function onAuth() {
       saveLocal(); render(); schedulePublish();
     }, e => console.warn(e));
   loadOwnProfile(); loadSocial(); loadMyPlans(); trackLogin();
-  if (IS_TEST) copyMainGames();
+  if (IS_TEST) copyMainGames().then(() => setTimeout(autoJoinLinked, 1500)); else setTimeout(autoJoinLinked, 1500);
   if (currentView() === "speler") renderPlayer(location.hash.slice(8));
   await uploadPending();
   if (cloud.pendingJoin) { const id = cloud.pendingJoin; cloud.pendingJoin = null; joinGame(id); }
@@ -828,6 +828,34 @@ function sendInvites(g, linked) {
   notice(t("inv2.sent", { n: linked.length, names: linked.map(x => (g.players.find(p => p.id === x.player) || {}).name).join(", ") }));
 }
 let invites = [];
+// Spellen waarin jij als speler met je account staat, maar waar je nog geen deelnemer van bent:
+// automatisch toevoegen aan je lijst (zo tellen de scores ook mee in je profiel en ranglijst).
+// Daarnaast: bij je eigen spellen de lijst met accounts (uids) bijwerken als die ontbreekt of niet klopt.
+const uidsFixed = new Set();
+async function autoJoinLinked() {
+  const u = cloud.user; if (!u) return;
+  const added = [];
+  try {
+    const qs = await col("games").where("uids", "array-contains", u.uid).limit(50).get();
+    for (const d of qs.docs) {
+      const x = d.data();
+      if ((x.members || []).includes(u.uid) || x.movedTo) continue;
+      try {
+        await gref(d.id).update({ members: firebase.firestore.FieldValue.arrayUnion(u.uid) });
+        store.games[d.id] = normalize({ ...x, members: [...(x.members || []), u.uid], id: d.id, cloud: true });
+        added.push(x.name || "?");
+        col("invites").doc(d.id + "_" + u.uid).delete().catch(() => {});
+      } catch (e) {}
+    }
+  } catch (e) {}
+  Object.values(store.games).forEach(g => {
+    if (!g.cloud || uidsFixed.has(g.id)) return;
+    uidsFixed.add(g.id);
+    const want = playerUids(g);
+    if (JSON.stringify(want) !== JSON.stringify(g.uids || [])) gref(g.id).update({ uids: want }).catch(() => {});
+  });
+  if (added.length) { saveLocal(); render(); loadInvites(); notice(t("aj.added", { names: added.map(n => `"${n}"`).join(", ") })); }
+}
 async function loadInvites() {
   invites = [];
   if (cloud.user) {
@@ -853,8 +881,10 @@ function renderInvites() {
   });
 }
 
+// uids = de accounts van de spelers in het spel; zo vinden zij het spel en komt het vanzelf in hun lijst
+const playerUids = d => [...new Set((d.players || []).map(p => p.uid).filter(Boolean))].sort();
 async function putOnline(g) {
-  const data = clone(g); delete data.cloud; delete data.id;
+  const data = clone(g); delete data.cloud; delete data.id; data.uids = playerUids(data);
   data.owner = cloud.user.uid; data.ownerName = cloud.user.displayName || cloud.user.email || ""; data.members = [cloud.user.uid]; data.updated = Date.now();
   await gref(g.id).set(data);
   store.games[g.id] = normalize({ ...data, id: g.id, cloud: true });
@@ -869,7 +899,7 @@ function mutate(fn) {
     const ref = gref(g.id);
     // zonder verbinding: de lokale stand wegschrijven; Firebase verstuurt hem zodra er weer bereik is
     const offlineSave = () => {
-      const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now();
+      const out = clone(g); delete out.cloud; delete out.id; out.updated = Date.now(); out.uids = playerUids(out);
       out.lockedN = Math.max(Number(g.lockedN) || 0, lockedTail(out.sessions));
       ref.set(out).catch(e => notice(saveFail(e)));
     };
@@ -894,6 +924,7 @@ function mutate(fn) {
         out.sessions = [...out.sessions.filter(x => !ids.has(x.id)), ...tail];
       }
       out.lockedN = Math.max(keep, lockedTail(out.sessions));
+      out.uids = playerUids(out);
       tr.set(ref, out);
     }).catch(e => { if (e && e.code === "unavailable") offlineSave(); else notice(saveFail(e)); });
   } else {
@@ -1065,20 +1096,19 @@ function renderAccount() {
 
 // ---------- Start / profiel ----------
 function myStats() {
-  // zelfde telling als de spelers-ranglijst: alle punten van een sessie = gespeelde games,
-  // eigen punten = gewonnen, de rest = verloren
+  // zelfde telling als de spelers-ranglijst: p = gespeelde wedstrijden, w = zelf gescoorde punten (PV),
+  // l = punten van het andere duo (PT); gp blijft voor het winstpercentage
   const s0 = { p: 0, gp: 0, w: 0, l: 0, total: 0, linked: 0 };
   allGames().forEach(g => {
     s0.total++;
     const me = myPid(g); if (!me) return;
     s0.linked++;
     g.sessions.forEach(s => {
-      if (!s.duos.some(d => d.members.includes(me))) return;
+      const i = s.duos.findIndex(d => d.members.includes(me)); if (i < 0) return;
       const own = Number(s.scores[me]) || 0;
-      s0.p++; s0.gp += Math.max(gamesPlayed(s), own); s0.w += own;
+      s0.p++; s0.gp += Math.max(gamesPlayed(s), own); s0.w += own; s0.l += Number(s.teamScores[1 - i]) || 0;
     });
   });
-  s0.l = Math.max(0, s0.gp - s0.w);
   return s0;
 }
 // Statistieken over tijd: per sessie het winstpercentage, beste partner, winstreeks en onderlinge resultaten
@@ -1170,7 +1200,7 @@ function renderStart() {
   $("startTitle").textContent = t("start.hello", { name: name.split(" ")[0] });
   $("profAvatar").textContent = name.trim().charAt(0).toUpperCase();
   const s = myStats();
-  $("myKpis").innerHTML = [[s.gp, "kpi.gPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
+  $("myKpis").innerHTML = [[s.p, s.p === 1 ? "kpi.mPlayed1" : "kpi.mPlayed"], [s.w, "kpi.gWon"], [s.l, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("myNote").textContent = !s.total ? t("note.noGames") : !s.linked ? t("note.noClaim") : "";
   $("myNote").hidden = !$("myNote").textContent;
@@ -1758,7 +1788,7 @@ async function renderPlayer(uid) {
   const name = fallback || p.name;
   $("plName").textContent = name; $("plAvatar").textContent = name.charAt(0).toUpperCase();
   const st = p.stats || {};
-  $("plKpis").innerHTML = [[st.p || 0, "kpi.sessions"], [st.gp || 0, "kpi.gPlayed"], [st.w || 0, "kpi.gWon"], [st.l || 0, "kpi.gLost"]]
+  $("plKpis").innerHTML = [[st.p || 0, st.p === 1 ? "kpi.mPlayed1" : "kpi.mPlayed"], [st.w || 0, "kpi.gWon"], [st.l || 0, "kpi.gLost"]]
     .map(([n, k]) => `<div class="kpi"><b>${n}</b><span>${esc(t(k))}</span></div>`).join("");
   $("plPct").textContent = st.gp ? t("pl.pct", { p: Math.round(100 * st.w / st.gp) }) : "";
   $("plGames").innerHTML = (p.games || []).length ? p.games.map(x => `<li><span>${esc(x.name)}<small>${esc(nn(x.n, "n.session", "n.sessions"))}</small></span><b>${esc(t("pl.pos", { pos: x.pos, of: x.of }))}</b></li>`).join("")
@@ -2265,33 +2295,27 @@ function renderRank(g) {
   const L = g.live;
   const live = g.players.some(p => L.scores[p.id] > 0) || L.teamScores.some(x => x > 0);
   const done = g.sessions;
-  const gc = {}, pp = {}, gp = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; gp[p.id] = 0; });
-  const duos = {}; let duoGames = 0;
-  g.teams.forEach(d => { duos[duoKey(d)] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 }; });
+  // Een game = één opgeslagen uitslag (bijv. 6-4). Punten = de getikte punten binnen die game.
+  const gc = {}, pp = {}, pw = {}, pl = {}; g.players.forEach(p => { gc[p.id] = 0; pp[p.id] = 0; pw[p.id] = 0; pl[p.id] = 0; });
+  const duos = {}; let points = 0;
+  const nd = d => ({ name: duoName(g, d), p: 0, won: 0, dr: 0, lo: 0, w: 0, l: 0 });
+  const pdr = {}, plo = {}; g.players.forEach(p => { pdr[p.id] = 0; plo[p.id] = 0; });
+  g.teams.forEach(d => { duos[duoKey(d)] = nd(d); });
   done.forEach(s => {
     const r = matchResult(s);
-    // spelers: alle punten van de sessie samen zijn de gespeelde games; wat een speler zelf won is winst, de rest verlies
-    const inS = s.duos.flatMap(d => d.members), played = gamesPlayed(s);
-    inS.forEach(pid => { if (pid in gp) { const own = Number(s.scores[pid]) || 0; gp[pid] += Math.max(played, own); pp[pid]++; gc[pid] += own; } });
     s.duos.forEach((d, i) => {
-      const k = duoKey(d);
-      const e = duos[k] || (duos[k] = { name: duoName(g, d), p: 0, w: 0, d: 0, l: 0, g: 0 });
-      const n = Number(s.teamScores[i]) || 0;
-      e.p++; e.g += n; duoGames += n;
-      // duo's tellen in duo-games: bij een gelijke sessie gaan alle games van die sessie naar G,
-      // anders zijn je eigen games W en de games van het andere duo V
-      const opp = Number(s.teamScores[1 - i]) || 0;
-      if (r === -1) e.d += n + opp; else { e.w += n; e.l += opp; }
+      const k = duoKey(d), e = duos[k] || (duos[k] = nd(d));
+      const n = Number(s.teamScores[i]) || 0, opp = Number(s.teamScores[1 - i]) || 0;
+      e.p++; e.w += n; e.l += opp; points += n; if (r === i) e.won++; else if (r === -1) e.dr++; else e.lo++;
+      // spelers: zelf gescoorde punten zijn Voor, de punten van het andere duo Tegen
+      d.members.forEach(pid => { if (pid in pp) { pp[pid]++; gc[pid] += Number(s.scores[pid]) || 0; pl[pid] += opp; if (r === i) pw[pid]++; else if (r === -1) pdr[pid]++; else plo[pid]++; } });
     });
   });
   g.players.forEach(p => gc[p.id] = Math.max(0, gc[p.id] + (Number(g.adjust.players[p.id]) || 0)));
-  // individuele games = gespeelde games (een duo-game is 1 game), opgeteld over alle sessies
-  const totalGames = done.reduce((n, s) => n + gamesPlayed(s), 0);
-  const kpi = (n, k, mode) => `<div class="kpi" data-mode="${mode}"><b>${n}</b><span>${esc(t(k))}</span></div>`;
-  const sessKey = done.length === 1 ? "kpi.session" : "kpi.sessions";
-  // "beide": sessies, duo-games en individuele games naast elkaar
-  $("rankKpis").innerHTML = kpi(done.length, sessKey, "duo beide") + kpi(duoGames, "kpi.duoGames", "duo beide")
-    + kpi(done.length, sessKey, "spelers") + kpi(totalGames, "kpi.indivGames", "spelers beide");
+  // speeldagen: verschillende datums (in de eigen tijdzone), games: opgeslagen uitslagen
+  const days = new Set(done.map(s => { const d = new Date(s.date); return isNaN(d) ? "" : d.toLocaleDateString("sv"); })).size;
+  const kpi = (n, k) => `<div class="kpi" data-mode="duo spelers beide"><b>${n}</b><span>${esc(t(k))}</span></div>`;
+  $("rankKpis").innerHTML = ""; $("rankKpis").hidden = true; // speeldagen en wedstrijden staan op het profiel
 
   // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
   const table = (title, sub, label, cols, rows, sort, kind) => {
@@ -2300,22 +2324,22 @@ function renderRank(g) {
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
       if (!prev || key(r) !== key(prev)) pos = k + 1; prev = r;
-      const top = best && best.w > 0 && key(r) === key(best);
+      const top = best && (best.won > 0 || best.w > 0) && key(r) === key(best);
       const ru = r.uid || (r.pl && nameUid.get(norm(r.name).trim()));
       const nm = ru && cloud.user && ru !== cloud.user.uid ? `<a class="plink" href="#speler-${esc(ru)}" data-name="${esc(r.name)}">${esc(r.name)}</a>` : esc(r.name);
-      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${nm}</span></td>${cols.map(c => `<td><span class="n${c.k === "w" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
+      return `<tr class="${top ? "top" : ""}"><td><span class="pos">${pos}.</span><span class="who">${nm}</span></td>${cols.map(c => `<td><span class="n${c.k === "won" ? " w" : ""}">${r[c.k]}</span></td>`).join("")}</tr>`;
     }).join("");
     const el = document.createElement("div"); el.className = "board wide " + (kind.startsWith("duo") ? "b-duo" : "b-spelers"); el.dataset.mode = kind;
     el.innerHTML = `<table><caption>${esc(title)}<small>${esc(sub)}</small></caption><thead><tr><th>${esc(label)}</th>${cols.map(c => `<th>${c.title ? `<abbr title="${esc(t(c.title))}">${esc(t(c.label))}</abbr>` : esc(t(c.label))}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>`;
     w.appendChild(el);
   };
   table(t("rank.duoTitle"), t("rank.duoSub"), t("rank.duo"),
-    [{ k: "p", label: "rank.sessions" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "d", label: "rank.d", title: "rank.dT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
-    Object.values(duos), (a, b) => b.w - a.w || b.d - a.d || a.l - b.l, "duo beide");
+    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "dr", label: "rank.dr", title: "rank.drT" }, { k: "lo", label: "rank.lo", title: "rank.loT" }, { k: "w", label: "rank.w", title: "rank.wT" }, { k: "l", label: "rank.l", title: "rank.lT" }],
+    Object.values(duos), (a, b) => b.won - a.won || b.dr - a.dr || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "duo beide");
   table(t("rank.plTitle"), t("rank.plSub"), t("rank.player"),
-    [{ k: "p", label: "rank.sessions" }, { k: "gp", label: "rank.played", title: "rank.playedT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
-    g.players.map(p => { const won = gc[p.id]; return { name: p.name, uid: p.uid, pl: true, p: pp[p.id], gp: Math.max(gp[p.id], won), w: won, l: Math.max(0, gp[p.id] - won) }; }),
-    (a, b) => b.w - a.w || a.l - b.l, "spelers beide");
+    [{ k: "p", label: "rank.games", title: "rank.gamesT" }, { k: "won", label: "rank.won", title: "rank.wonT" }, { k: "dr", label: "rank.dr", title: "rank.drT" }, { k: "lo", label: "rank.lo", title: "rank.loT" }, { k: "w", label: "rank.w", title: "rank.gwT" }, { k: "l", label: "rank.l", title: "rank.glT" }],
+    g.players.map(p => ({ name: p.name, uid: p.uid, pl: true, p: pp[p.id], won: pw[p.id], dr: pdr[p.id], lo: plo[p.id], w: gc[p.id], l: pl[p.id] })),
+    (a, b) => b.won - a.won || b.dr - a.dr || (b.w - b.l) - (a.w - a.l) || b.w - a.w, "spelers beide");
   applyRankMode();
   w.querySelectorAll("a.plink").forEach(a => a.addEventListener("click", () => { plHint = { uid: a.getAttribute("href").slice(8), name: a.dataset.name }; }));
   resolveNames(g.players.filter(p => !p.uid).map(p => p.name));
