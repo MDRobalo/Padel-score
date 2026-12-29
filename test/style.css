@@ -626,3 +626,4 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;display
   .board.wide .who{font-size:1.05rem}
   .board.wide .pos{width:1.4em}
 }
+#rankKpis{grid-template-columns:repeat(3,minmax(0,1fr))}
