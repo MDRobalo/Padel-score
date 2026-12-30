@@ -22,4 +22,9 @@
     <string name="reset_points">Points to 0</string>
     <string name="unlink">Unlink</string>
     <string name="games_n">Games: %1$d</string>
+    <string name="back">Back to score</string>
+    <string name="count">Counting</string>
+    <string name="mode_points_short">15 · 30 · 40 · game</string>
+    <string name="mode_games_short">Games only</string>
+    <string name="confirm">Confirm</string>
 </resources>

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -228,21 +230,38 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
         return
     }
     if (menu) {
-        // instellingen: telling, golden point, punten op nul, ontkoppelen
-        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-            Text(stringResource(R.string.settings), fontSize = 12.sp, color = Color.LightGray)
-            val row = Modifier.fillMaxWidth().height(34.dp)
-            Pad(row, Court, onClick = { countPoints = !countPoints; api.countPoints = countPoints }) {
-                Text(stringResource(if (countPoints) R.string.mode_points else R.string.mode_games), fontSize = 12.sp, color = Color.White, maxLines = 1)
+        // instellingen: eerst kiezen, dan Bevestigen (terug naar de stand); "Terug" gaat meteen terug zonder te wijzigen
+        var pMode by remember { mutableStateOf(countPoints) }
+        var pGolden by remember { mutableStateOf(golden) }
+        val row = Modifier.fillMaxWidth().height(34.dp)
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Pad(Modifier.fillMaxWidth(0.8f).height(32.dp), Color(0xFF2A2A2A), onClick = { menu = false }) {
+                Text("← " + stringResource(R.string.back), fontSize = 12.sp, color = Color.White)
             }
-            if (countPoints) Pad(row, CourtDark, onClick = { golden = !golden; api.golden = golden }) {
-                Text(stringResource(if (golden) R.string.golden_on else R.string.golden_off), fontSize = 12.sp, color = Color.White, maxLines = 1)
+            Text(stringResource(R.string.count), fontSize = 11.sp, color = Color.LightGray)
+            Pad(row, if (pMode) Ball else CourtDark, onClick = { pMode = true }) {
+                Text((if (pMode) "● " else "○ ") + stringResource(R.string.mode_points_short), fontSize = 12.sp, color = if (pMode) Ink else Color.White, maxLines = 1)
             }
+            Pad(row, if (!pMode) Ball else CourtDark, onClick = { pMode = false }) {
+                Text((if (!pMode) "● " else "○ ") + stringResource(R.string.mode_games_short), fontSize = 12.sp, color = if (!pMode) Ink else Color.White, maxLines = 1)
+            }
+            if (pMode) Pad(row, CourtDark, onClick = { pGolden = !pGolden }) {
+                Text(stringResource(if (pGolden) R.string.golden_on else R.string.golden_off), fontSize = 11.sp, color = Color.White, maxLines = 1)
+            }
+            Pad(row, Court, onClick = {
+                countPoints = pMode; api.countPoints = pMode
+                golden = pGolden; api.golden = pGolden
+                menu = false
+            }) { Text("✓ " + stringResource(R.string.confirm), fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(6.dp))
             if (countPoints) Pad(row, CourtDark, onClick = { pts = listOf(0, 0); api.setPoints(match, pts); undoStack.clear(); menu = false }) {
                 Text(stringResource(R.string.reset_points), fontSize = 12.sp, color = Color.White, maxLines = 1)
             }
             Pad(row, Color(0xFF3A2A2A), onClick = { menu = false; confirm = true }) { Text(stringResource(R.string.unlink), fontSize = 12.sp, color = Color.White) }
-            Pad(Modifier.size(70.dp, 30.dp), Ball, onClick = { menu = false }) { Text("✓", fontSize = 15.sp, color = Ink, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(16.dp))
         }
         return
     }

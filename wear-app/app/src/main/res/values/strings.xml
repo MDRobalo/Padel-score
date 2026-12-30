@@ -23,4 +23,9 @@
     <string name="reset_points">Punten op 0</string>
     <string name="unlink">Ontkoppelen</string>
     <string name="games_n">Games: %1$d</string>
+    <string name="back">Terug naar de stand</string>
+    <string name="count">Telling</string>
+    <string name="mode_points_short">15 · 30 · 40 · game</string>
+    <string name="mode_games_short">Alleen games</string>
+    <string name="confirm">Bevestigen</string>
 </resources>
