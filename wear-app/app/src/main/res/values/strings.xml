@@ -28,4 +28,6 @@
     <string name="mode_points_short">15 · 30 · 40 · game</string>
     <string name="mode_games_short">Alleen games</string>
     <string name="confirm">Bevestigen</string>
+    <string name="ongoing_channel">Wedstrijd bezig</string>
+    <string name="ongoing_text">Tik om de stand te tonen</string>
 </resources>

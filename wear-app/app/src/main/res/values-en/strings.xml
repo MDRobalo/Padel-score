@@ -27,4 +27,6 @@
     <string name="mode_points_short">15 · 30 · 40 · game</string>
     <string name="mode_games_short">Games only</string>
     <string name="confirm">Confirm</string>
+    <string name="ongoing_channel">Match in progress</string>
+    <string name="ongoing_text">Tap to show the score</string>
 </resources>

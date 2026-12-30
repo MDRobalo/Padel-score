@@ -1,6 +1,10 @@
 package nl.mdr.padelwatch
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.wear.ambient.AmbientLifecycleObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,12 +59,22 @@ private val Ball = Color(0xFFD9E93A)
 private val Ink = Color(0xFF14302C)
 
 class MainActivity : ComponentActivity() {
+    // stand-by-weergave: de app blijft op het scherm als het display dimt (in plaats van terug naar de wijzerplaat)
+    private val ambient = AmbientLifecycleObserver(this, object : AmbientLifecycleObserver.AmbientLifecycleCallback {
+        override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) { AmbientState.on = true }
+        override fun onExitAmbient() { AmbientState.on = false }
+    })
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycle.addObserver(ambient)
         val api = PadelApi(applicationContext)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent {
             MaterialTheme {
                 var paired by remember { mutableStateOf(api.gamePath != null) }
+                LaunchedEffect(paired) { if (paired) KeepAliveService.start(applicationContext) else KeepAliveService.stop(applicationContext) }
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     if (!paired) PairScreen(api) { paired = true }
                     else ScoreScreen(api) { api.unlink(); paired = false }
@@ -176,7 +190,7 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
 
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) { refresh(); delay(if (linked) 4000 else 2000) }
+            while (true) { refresh(); delay(if (AmbientState.on) 30000 else if (linked) 4000 else 2000) }
         }
     }
 
@@ -280,6 +294,21 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
     if (match >= matches.size) match = 0
     val m = matches.getOrNull(match) ?: return
     val locked = (f["live"] as? Map<*, *>)?.get("locked") == true
+
+    // stand-by: zwart scherm met alleen de stand in grijs/wit (zuinig, geen inbranden)
+    if (AmbientState.on) {
+        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            listOf(0, 1).forEach { side ->
+                Text(m.names[side], fontSize = 12.sp, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (countPoints) Points.label(pts, side) + "  ·  " + m.scores[side].toInt() else m.scores[side].toString(),
+                    fontSize = 30.sp, color = Color.White,
+                )
+                if (side == 0) Spacer(Modifier.height(8.dp))
+            }
+        }
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
