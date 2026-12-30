@@ -40,3 +40,27 @@ class ScoreTest {
         assertEquals(listOf("E & F", "G & H"), m[1].names)
     }
 }
+
+class PointsTest {
+    private fun play(seq: String, golden: Boolean = false): Pair<List<Int>, List<Int>> {
+        var pts = listOf(0, 0); val games = mutableListOf<Int>()
+        seq.forEach { c -> val r = Points.point(pts, if (c == 'a') 0 else 1, golden); pts = r.pts; if (r.game) games += if (c == 'a') 0 else 1 }
+        return pts to games
+    }
+    @org.junit.Test fun gewoneGame() {
+        val (pts, games) = play("aaaa"); org.junit.Assert.assertEquals(listOf(0, 0), pts); org.junit.Assert.assertEquals(listOf(0), games)
+        org.junit.Assert.assertEquals("30", Points.label(play("aab").first.let { listOf(it[0], it[1]) }, 0))
+    }
+    @org.junit.Test fun deuceEnVoordeel() {
+        val (pts, games) = play("aaabbb" + "a")          // 40-40, dan voordeel a
+        org.junit.Assert.assertEquals(listOf(4, 3), pts); org.junit.Assert.assertEquals(emptyList<Int>(), games)
+        val (pts2, _) = play("aaabbb" + "a" + "b")        // terug naar deuce
+        org.junit.Assert.assertEquals(listOf(3, 3), pts2)
+        val (_, g3) = play("aaabbb" + "b" + "b")          // voordeel b en game b
+        org.junit.Assert.assertEquals(listOf(1), g3)
+    }
+    @org.junit.Test fun goldenPoint() {
+        val (pts, games) = play("aaabbb" + "b", golden = true)
+        org.junit.Assert.assertEquals(listOf(0, 0), pts); org.junit.Assert.assertEquals(listOf(1), games)
+    }
+}

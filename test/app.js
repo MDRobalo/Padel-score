@@ -2399,72 +2399,70 @@ $("saveBtn").onclick = saveCurrent;
 // WhatsApp knipt een profielfoto rond af: alles staat daarom binnen de cirkel.
 const lastRank = { duo: [], spelers: [] };
 async function rankImage(g, mode) {
-  // mode: "duo", "spelers" of "beide" (beide = duo's en spelers samen op één afbeelding)
+  // mode: "duo", "spelers" of "beide" (zoals het overzicht dat open staat). De hele ranglijst staat erop,
+  // met dezelfde kolommen als in de app: Gesp, W, G, V, PV, PT. De rijen worden kleiner naarmate er meer zijn.
   const S = 1080, c = document.createElement("canvas"); c.width = c.height = S;
   const x = c.getContext("2d"), cx = S / 2;
   try { await Promise.all(['800 64px "Barlow Condensed"', '700 40px "Barlow Condensed"', '600 30px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) {}
   const DISP = '"Barlow Condensed","Arial Narrow",sans-serif', BODY = '"Barlow",system-ui,sans-serif';
-  // achtergrond: baan
   const bg = x.createRadialGradient(cx, cx * 0.8, 80, cx, cx, S * 0.75); bg.addColorStop(0, "#26857a"); bg.addColorStop(1, "#0f3f38");
   x.fillStyle = bg; x.fillRect(0, 0, S, S);
-  x.strokeStyle = "rgba(255,255,255,.10)"; x.lineWidth = 6;
-  x.strokeRect(120, 60, S - 240, S - 120); x.beginPath(); x.moveTo(120, cx); x.lineTo(S - 120, cx); x.stroke();
-  x.beginPath(); x.moveTo(cx, 60); x.lineTo(cx, S - 60); x.stroke();
-  const fit = (txt, font, max, size) => { let s = size; do { x.font = font.replace("{s}", s); if (x.measureText(txt).width <= max) return s; s -= 2; } while (s > 16); return s; };
+  x.strokeStyle = "rgba(255,255,255,.08)"; x.lineWidth = 6;
+  x.strokeRect(60, 40, S - 120, S - 80); x.beginPath(); x.moveTo(60, cx); x.lineTo(S - 60, cx); x.stroke();
+  const fit = (txt, font, max, size) => { let s = size; do { x.font = font.replace("{s}", s); if (x.measureText(txt).width <= max) return s; s -= 1; } while (s > 12); return s; };
   const both = mode === "beide";
-  const lists = (both ? ["duo", "spelers"] : [mode]).map(k => ({ k, rows: (lastRank[k] || []).filter(r => r.p > 0).slice(0, both ? 3 : 5) }));
-  // maten: één lijst = 5 grote rijen; beide = 2 x 3 compactere rijen met een kopje
-  const rh = both ? 66 : 92, gap = both ? 10 : 14, W = 780, left = cx - W / 2;
-  const blockH = l => (both ? 44 : 0) + Math.max(l.rows.length, 1) * (rh + gap);
-  const bodyH = lists.reduce((n, l) => n + blockH(l), 0) + (both ? 14 : 0);
-  const headH = both ? 150 : 236, footH = 70, total = headH + bodyH + footH;
-  let y = Math.max(both ? 150 : 110, Math.round((S - total) / 2));
+  const lists = (both ? ["duo", "spelers"] : [mode]).map(k => ({ k, rows: (lastRank[k] || []).filter(r => r.p > 0) }));
+  const nRows = lists.reduce((n, l) => n + Math.max(1, l.rows.length), 0);
+  // ruimte: kop bovenaan, per lijst een kopje met kolomnamen, voet onderaan
+  const top = 70, foot = 1012, sectionH = (both ? 40 : 0) + 30, gapS = both ? 16 : 0;
+  const avail = foot - 40 - (top + 120) - lists.length * sectionH - gapS;
+  const rh = Math.max(28, Math.min(68, Math.floor(avail / nRows) - 6)), gap = Math.max(3, Math.min(10, Math.round(rh / 9)));
+  const W = 920, left = cx - W / 2;
+  // kolommen: plaats, naam, Gesp, W, G, V, PV, PT
+  const numCols = [["p", "rank.games"], ["won", "rank.won"], ["dr", "rank.dr"], ["lo", "rank.lo"], ["w", "rank.w"], ["l", "rank.l"]];
+  const cw = 64, numLeft = left + W - numCols.length * cw - 10, nameLeft = left + Math.max(56, rh * 0.9);
+  // alles verticaal in het midden
+  const total = 120 + lists.length * sectionH + gapS * (lists.length - 1) + nRows * (rh + gap) + 50;
+  let y = Math.max(50, Math.round((S - total) / 2));
   x.textAlign = "center"; x.textBaseline = "alphabetic";
-  if (!both) { // bal
-    x.fillStyle = "#d9e93a"; x.beginPath(); x.arc(cx, y + 30, 26, 0, Math.PI * 2); x.fill();
-    x.strokeStyle = "#0f3f38"; x.lineWidth = 4; x.beginPath(); x.arc(cx - 26, y + 30, 22, -0.9, 0.9); x.stroke(); x.beginPath(); x.arc(cx + 26, y + 30, 22, Math.PI - 0.9, Math.PI + 0.9); x.stroke();
-    y += 86;
-  }
-  x.fillStyle = "#d9e93a"; x.font = `700 ${both ? 30 : 34}px ${BODY}`;
+  x.fillStyle = "#d9e93a"; x.font = `700 30px ${BODY}`;
   const kind = both ? "" : " · " + (mode === "spelers" ? t("rank.plTitle") : t("rank.duoTitle"));
   x.fillText((t("rank.title") + kind).toUpperCase(), cx, y + 30);
-  const title = (g.name || "Padel").toUpperCase(); fit(title, `800 {s}px ${DISP}`, both ? 620 : 700, both ? 68 : 76);
-  x.fillStyle = "#fff"; x.fillText(title, cx, y + (both ? 96 : 100));
-  y += both ? 130 : 136;
+  const title = (g.name || "Padel").toUpperCase(); fit(title, `800 {s}px ${DISP}`, 820, 72);
+  x.fillStyle = "#fff"; x.fillText(title, cx, y + 98);
+  y += 120;
   const rk = r => [r.won, r.dr, r.lo, r.w, r.l].join("|");
+  const num = Math.min(40, rh * 0.62), nameSize = Math.min(42, rh * 0.6);
   lists.forEach((l, li) => {
+    if (li) y += gapS;
     if (both) {
-      if (li) y += 14;
-      x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,.8)"; x.font = `800 30px ${DISP}`;
+      x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,.85)"; x.font = `800 28px ${DISP}`;
       x.fillText((l.k === "spelers" ? t("rank.plTitle") : t("rank.duoTitle")).toUpperCase(), left + 8, y + 30);
-      y += 44;
+      y += 40;
     }
+    // kolomnamen
+    x.textAlign = "center"; x.fillStyle = "rgba(255,255,255,.7)"; x.font = `700 20px ${BODY}`;
+    numCols.forEach(([, key], k) => x.fillText(t(key), numLeft + k * cw + cw / 2, y + 22));
+    y += 30;
     let pos = 0;
+    if (!l.rows.length) { x.fillStyle = "#fff"; x.font = `600 26px ${BODY}`; x.fillText(t("shot.empty"), cx, y + rh * 0.65); y += rh + gap; return; }
     l.rows.forEach((r, i) => {
-      if (!i || rk(r) !== rk(l.rows[i - 1])) pos = i + 1; // gelijke stand = gelijke plaats
-      const first = rk(r) === rk(l.rows[0]) && ((l.rows[0].won || 0) + (l.rows[0].w || 0)) > 0;
-      x.fillStyle = first ? "#d9e93a" : "rgba(255,255,255,.12)";
-      x.beginPath(); x.roundRect(left, y, W, rh, both ? 18 : 22); x.fill();
-      const ink = first ? "#14302c" : "#fff", soft = first ? "rgba(20,48,44,.7)" : "rgba(255,255,255,.7)";
-      const big = both ? 40 : 52, mid = both ? 36 : 44, lab = both ? 18 : 22;
-      x.fillStyle = ink; x.textAlign = "center"; x.font = `800 ${big}px ${DISP}`; x.fillText(String(pos), left + 46, y + rh * 0.7);
-      const cw = both ? 62 : 70, sx = left + W - 3 * cw - 14;
-      [["rank.won", r.won || 0], ["rank.dr", r.dr || 0], ["rank.lo", r.lo || 0]].forEach(([key, n], k) => {
-        const mx = sx + k * cw + cw / 2;
-        x.fillStyle = soft; x.font = `700 ${lab}px ${BODY}`; x.fillText(t(key), mx, y + rh * 0.34);
-        x.fillStyle = ink; x.font = `800 ${mid}px ${DISP}`; x.fillText(String(n), mx, y + rh * 0.84);
-      });
-      x.textAlign = "left"; x.fillStyle = ink;
-      const nm = r.name || "?", maxW = sx - (left + 90) - 14;
-      fit(nm, `800 {s}px ${DISP}`, maxW, both ? 40 : 48); x.fillText(nm, left + 90, y + rh * 0.68);
+      if (!i || rk(r) !== rk(l.rows[i - 1])) pos = i + 1;
+      const first = pos === 1 && ((l.rows[0].won || 0) + (l.rows[0].w || 0)) > 0;
+      x.fillStyle = first ? "#d9e93a" : i % 2 ? "rgba(255,255,255,.08)" : "rgba(255,255,255,.14)";
+      x.beginPath(); x.roundRect(left, y, W, rh, Math.min(18, rh / 3)); x.fill();
+      const ink = first ? "#14302c" : "#fff";
+      const base = y + rh / 2 + num * 0.36;
+      x.fillStyle = ink; x.textAlign = "center"; x.font = `800 ${num}px ${DISP}`; x.fillText(String(pos), left + (nameLeft - left) / 2, base);
+      numCols.forEach(([k], j) => { x.font = `${j < 4 ? 800 : 600} ${num}px ${DISP}`; x.fillText(String(r[k] || 0), numLeft + j * cw + cw / 2, base); });
+      x.textAlign = "left";
+      fit(r.name || "?", `800 {s}px ${DISP}`, numLeft - nameLeft - 14, nameSize); x.fillText(r.name || "?", nameLeft, y + rh / 2 + nameSize * 0.36);
       y += rh + gap;
     });
-    if (!l.rows.length) { x.textAlign = "center"; x.fillStyle = "#fff"; x.font = `600 30px ${BODY}`; x.fillText(t("shot.empty"), cx, y + rh * 0.6); y += rh + gap; }
   });
-  // voet
-  x.textAlign = "center"; x.fillStyle = "rgba(255,255,255,.85)"; x.font = `700 30px ${DISP}`;
+  x.textAlign = "center"; x.fillStyle = "rgba(255,255,255,.85)"; x.font = `700 26px ${DISP}`;
   const d = new Date();
-  x.fillText("PADEL GAMES · " + d.toLocaleDateString(lang === "en" ? "en-GB" : "nl-NL", { day: "numeric", month: "short", year: "numeric" }), cx, Math.min(y + 40, 940));
+  x.fillText("PADEL GAMES · " + d.toLocaleDateString(lang === "en" ? "en-GB" : "nl-NL", { day: "numeric", month: "short", year: "numeric" }), cx, Math.min(y + 34, 1040));
   return new Promise(res => c.toBlob(res, "image/png"));
 }
 $("rankShot").onclick = async () => {

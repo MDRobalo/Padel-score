@@ -15,4 +15,12 @@
     <string name="no">Nee</string>
     <string name="retry">Opnieuw</string>
     <string name="undo">Ongedaan maken</string>
+    <string name="settings">Instellingen</string>
+    <string name="mode_points">Telling: 15 · 30 · 40 · game</string>
+    <string name="mode_games">Telling: alleen games</string>
+    <string name="golden_on">Golden point: aan</string>
+    <string name="golden_off">Golden point: uit (voordeel)</string>
+    <string name="reset_points">Punten op 0</string>
+    <string name="unlink">Ontkoppelen</string>
+    <string name="games_n">Games: %1$d</string>
 </resources>

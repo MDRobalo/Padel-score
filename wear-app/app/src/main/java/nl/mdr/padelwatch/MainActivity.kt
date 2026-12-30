@@ -145,13 +145,20 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
     var fields by remember { mutableStateOf<Map<String, Any?>?>(null) }
     var match by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var pending by remember { mutableIntStateOf(0) }
+    var countPoints by remember { mutableStateOf(api.countPoints) }
+    var golden by remember { mutableStateOf(api.golden) }
+    var pts by remember { mutableStateOf(listOf(0, 0)) }
+    // ongedaan maken: eerst de punten van de lopende game, daarna games in de stand
+    val undoStack = remember { mutableListOf<Pair<List<Int>, Boolean>>() }
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
+    LaunchedEffect(match) { pts = api.points(match); undoStack.clear() }
     val linked = fields?.let { f -> (f["watchers"] as? List<*>).orEmpty().contains(api.uid) } ?: false
 
     suspend fun refresh() {
@@ -165,23 +172,21 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
         }
     }
 
-    // stand ophalen zolang de app open en zichtbaar is (zo zie je ook tikken van de telefoon)
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) { refresh(); delay(if (linked) 4000 else 2000) }
         }
     }
 
-    // tik direct tonen, daarna opslaan (bij een conflict leest de app opnieuw en past hij de tik nog eens toe)
-    fun change(apply: (MutableMap<String, Any?>) -> Boolean) {
-        val f = fields ?: return
+    // wijziging in de stand: direct tonen, daarna opslaan (bij een conflict leest de app opnieuw en past hij hem nog eens toe)
+    fun change(apply: (MutableMap<String, Any?>) -> Boolean): Boolean {
+        val f = fields ?: return false
         @Suppress("UNCHECKED_CAST")
         val local = (Fs.deepCopy(f) as MutableMap<String, Any?>)
         @Suppress("UNCHECKED_CAST")
-        val live = local["live"] as? MutableMap<String, Any?> ?: return
-        if (!apply(live)) { if (live["locked"] == true) message = context.getString(R.string.locked); return }
+        val live = local["live"] as? MutableMap<String, Any?> ?: return false
+        if (!apply(live)) { if (live["locked"] == true) message = context.getString(R.string.locked); return false }
         fields = local
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         pending++
         scope.launch {
             try { fields = api.updateLive(apply).fields; message = null }
@@ -189,6 +194,25 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
             catch (e: Exception) { message = context.getString(R.string.err_net) }
             pending--
         }
+        return true
+    }
+
+    fun tap(side: Int) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (!countPoints) { change { Score.plus(it, match, side) }; return }
+        val r = Points.point(pts, side, golden)
+        if (r.game && !change { Score.plus(it, match, side) }) return
+        undoStack.add(pts to r.game)
+        pts = r.pts; api.setPoints(match, pts)
+    }
+
+    fun undo() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (countPoints && undoStack.isNotEmpty()) {
+            val (before, wasGame) = undoStack.removeAt(undoStack.size - 1)
+            if (wasGame) change { Score.undo(it) }
+            pts = before; api.setPoints(match, pts)
+        } else change { Score.undo(it) }
     }
 
     val f = fields
@@ -200,6 +224,25 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
                 Pad(Modifier.size(56.dp, 40.dp), CourtDark, onClick = { confirm = false }) { Text(stringResource(R.string.no), color = Color.White) }
                 Pad(Modifier.size(56.dp, 40.dp), Ball, onClick = { onUnlinked() }) { Text(stringResource(R.string.yes), color = Ink, fontWeight = FontWeight.Bold) }
             }
+        }
+        return
+    }
+    if (menu) {
+        // instellingen: telling, golden point, punten op nul, ontkoppelen
+        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+            Text(stringResource(R.string.settings), fontSize = 12.sp, color = Color.LightGray)
+            val row = Modifier.fillMaxWidth().height(34.dp)
+            Pad(row, Court, onClick = { countPoints = !countPoints; api.countPoints = countPoints }) {
+                Text(stringResource(if (countPoints) R.string.mode_points else R.string.mode_games), fontSize = 12.sp, color = Color.White, maxLines = 1)
+            }
+            if (countPoints) Pad(row, CourtDark, onClick = { golden = !golden; api.golden = golden }) {
+                Text(stringResource(if (golden) R.string.golden_on else R.string.golden_off), fontSize = 12.sp, color = Color.White, maxLines = 1)
+            }
+            if (countPoints) Pad(row, CourtDark, onClick = { pts = listOf(0, 0); api.setPoints(match, pts); undoStack.clear(); menu = false }) {
+                Text(stringResource(R.string.reset_points), fontSize = 12.sp, color = Color.White, maxLines = 1)
+            }
+            Pad(row, Color(0xFF3A2A2A), onClick = { menu = false; confirm = true }) { Text(stringResource(R.string.unlink), fontSize = 12.sp, color = Color.White) }
+            Pad(Modifier.size(70.dp, 30.dp), Ball, onClick = { menu = false }) { Text("✓", fontSize = 15.sp, color = Ink, fontWeight = FontWeight.Bold) }
         }
         return
     }
@@ -223,32 +266,33 @@ private fun ScoreScreen(api: PadelApi, onUnlinked: () -> Unit) {
         Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // titel: tik = volgende wedstrijd (als er meer zijn), lang drukken = ontkoppelen
+        // titel: tik = volgende wedstrijd (als er meer zijn), lang drukken = instellingen
         Pad(Modifier.fillMaxWidth(0.62f).height(24.dp), Color.Transparent,
-            onClick = { if (matches.size > 1) match = (match + 1) % matches.size },
-            onLongClick = { confirm = true }) {
+            onClick = { if (matches.size > 1) match = (match + 1) % matches.size else menu = true },
+            onLongClick = { menu = true }) {
             Text(
-                message ?: if (matches.size > 1) stringResource(R.string.match, match + 1) + " ›" else api.gameName,
+                message ?: ((if (matches.size > 1) stringResource(R.string.match, match + 1) + " ›" else api.gameName) + "  ⚙"),
                 fontSize = 11.sp, color = if (message != null) Ball else Color.LightGray, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         listOf(0, 1).forEach { side ->
             if (side == 1) {
-                // ongedaan maken tussen de twee duo's
-                Pad(Modifier.padding(vertical = 3.dp).size(64.dp, 22.dp), Color(0xFF2A2A2A), onClick = { change { Score.undo(it) } }) {
+                Pad(Modifier.padding(vertical = 3.dp).size(64.dp, 22.dp), Color(0xFF2A2A2A), onClick = { undo() }) {
                     Text("↶ " + stringResource(R.string.undo), fontSize = 9.sp, color = Color.LightGray, maxLines = 1)
                 }
             }
             Pad(
-                Modifier.weight(1f).fillMaxWidth(if (side == 0) 0.9f else 0.9f),
+                Modifier.weight(1f).fillMaxWidth(0.9f),
                 if (side == 0) Court else Ball,
-                onClick = { if (!locked) change { Score.plus(it, match, side) } else message = context.getString(R.string.locked) },
+                onClick = { if (!locked) tap(side) else message = context.getString(R.string.locked) },
             ) {
                 val ink = if (side == 0) Color.White else Ink
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
-                    Text(m.names[side], fontSize = 12.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f))
-                    Text(m.scores[side].toString(), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = ink)
+                    Column(Modifier.weight(1f)) {
+                        Text(m.names[side], fontSize = 12.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (countPoints) Text(stringResource(R.string.games_n, m.scores[side].toInt()), fontSize = 10.sp, color = ink.copy(alpha = 0.75f), maxLines = 1)
+                    }
+                    Text(if (countPoints) Points.label(pts, side) else m.scores[side].toString(), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = ink)
                 }
             }
         }

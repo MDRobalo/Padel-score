@@ -30,7 +30,24 @@ class PadelApi(context: Context) {
         set(v) = prefs.edit().putString("name", v).apply()
     val uid: String? get() = prefs.getString("uid", null)
 
-    fun unlink() { prefs.edit().remove("path").remove("name").apply() }
+    fun unlink() { prefs.edit().remove("path").remove("name").apply(); clearPoints() }
+
+    // ---------- Instellingen en punten (15-30-40) op het horloge ----------
+    /** true = tellen met 15, 30, 40 en game; false = elke tik is een game */
+    var countPoints: Boolean
+        get() = prefs.getBoolean("countPoints", true)
+        set(v) = prefs.edit().putBoolean("countPoints", v).apply()
+    /** golden point: bij 40-40 beslist één punt de game (anders deuce en voordeel) */
+    var golden: Boolean
+        get() = prefs.getBoolean("golden", false)
+        set(v) = prefs.edit().putBoolean("golden", v).apply()
+
+    fun points(match: Int): List<Int> {
+        val v = prefs.getString("pts_${gamePath}_$match", "0,0") ?: "0,0"
+        return v.split(",").mapNotNull { it.toIntOrNull() }.let { if (it.size == 2) it else listOf(0, 0) }
+    }
+    fun setPoints(match: Int, pts: List<Int>) = prefs.edit().putString("pts_${gamePath}_$match", pts.joinToString(",")).apply()
+    fun clearPoints() { val e = prefs.edit(); prefs.all.keys.filter { it.startsWith("pts_") }.forEach { e.remove(it) }; e.apply() }
 
     // ---------- Inloggen (anoniem) ----------
     private suspend fun token(): String {
