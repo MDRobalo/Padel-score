@@ -1,7 +1,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:name="all" android:pivotX="54" android:pivotY="54" android:scaleX="0.84" android:scaleY="0.84" android:translateX="1" android:translateY="2">
     <!-- padelracket (schuin) met bal; alles binnen de veilige zone van een adaptief icoon -->
-    <group android:pivotX="54" android:pivotY="54" android:rotation="35" android:translateX="6" android:translateY="-3">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-35" android:translateX="-8" android:translateY="0">
         <path android:fillColor="#FFFFFF" android:pathData="M38,43a16,19 0 1,0 32,0a16,19 0 1,0 -32,0z" />
         <path android:fillColor="#1F6F63" android:pathData="M46.4,31a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM52.4,31a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM58.4,31a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM43.4,36.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM49.4,36.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM55.4,36.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM61.4,36.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM46.4,42a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM52.4,42a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM58.4,42a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM43.4,47.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM49.4,47.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM55.4,47.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM61.4,47.5a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM46.4,53a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM52.4,53a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0zM58.4,53a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z" />
         <path android:fillColor="#FFFFFF" android:pathData="M46,58L62,58L57.5,67L50.5,67Z" />
@@ -9,7 +10,11 @@
         <path android:fillColor="#FFFFFF" android:pathData="M50.5,67h7v15a3.5,3.5 0 0 1 -7,0z" />
         <path android:fillColor="#1F6F63" android:pathData="M50.5,71h7v1.6h-7zM50.5,75h7v1.6h-7zM50.5,79h7v1.6h-7z" />
     </group>
-    <path android:fillColor="#D9E93A" android:pathData="M26,70a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z" />
-    <path android:strokeColor="#1F6F63" android:strokeWidth="1.6" android:fillColor="#00000000"
-        android:pathData="M28.5,64.5c3.5,3 3.5,8 0,11M41.5,64.5c-3.5,3 -3.5,8 0,11" />
+    <!-- bal op hoogte van het blad, net weggeslagen (met snelheidsstreepjes) -->
+    <path android:strokeColor="#B3FFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M58,37h6M57,43h7M58,49h6" />
+    <path android:fillColor="#D9E93A" android:pathData="M67,43a8.5,8.5 0 1,0 17,0a8.5,8.5 0 1,0 -17,0z" />
+    <path android:strokeColor="#1F6F63" android:strokeWidth="1.5" android:fillColor="#00000000"
+        android:pathData="M69.5,38c3.2,2.8 3.2,7.2 0,10M81.5,38c-3.2,2.8 -3.2,7.2 0,10" />
+    </group>
 </vector>
