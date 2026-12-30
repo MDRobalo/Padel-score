@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pair_title">Code from the app</string>
+    <string name="pair_help">Phone: game › Score › ⌚ Link watch</string>
+    <string name="pair_busy">Linking…</string>
+    <string name="pair_wait">Linked. Waiting for the phone…</string>
+    <string name="err_code">Unknown or expired code</string>
+    <string name="err_net">No connection. Try again.</string>
+    <string name="err_access">No access to this game anymore. Link again.</string>
+    <string name="match">Match %1$d</string>
+    <string name="locked">Score is locked</string>
+    <string name="unlink_q">Unlink from %1$s?</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="retry">Retry</string>
+    <string name="undo">Undo</string>
+</resources>

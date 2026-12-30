@@ -43,9 +43,29 @@ service cloud.firestore {
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
             && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
             && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)
+        // Een gekoppeld horloge (staat in watchers) mag alleen de live stand bijwerken.
+        || (uid() in resource.data.get('watchers', [])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['live', 'updated']))
       );
       // Alleen de eigenaar kan het spel verwijderen.
       allow delete: if signedIn() && resource.data.owner == uid();
+    }
+
+    // Horloge koppelen: de telefoon maakt een code van 6 cijfers (10 minuten geldig); het horloge (anoniem ingelogd)
+    // zet daar zijn eigen uid in. Daarna zet de telefoon die uid in 'watchers' van het spel en verwijdert de code.
+    match /watchlinks/{code} {
+      allow create: if signedIn() && code.matches('[0-9]{6}')
+        && request.resource.data.uid == uid()
+        && request.resource.data.keys().hasOnly(['uid', 'path', 'name', 'created', 'expires'])
+        && request.resource.data.path is string && request.resource.data.path.size() <= 120
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.expires is int && request.resource.data.expires <= request.time.toMillis() + 15 * 60 * 1000;
+      allow get: if signedIn();
+      allow update: if signedIn() && resource.data.expires > request.time.toMillis()
+        && !('watchUid' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['watchUid'])
+        && request.resource.data.watchUid == uid();
+      allow delete: if signedIn() && resource.data.uid == uid();
     }
 
     // Profielen: iedereen schrijft alleen zijn eigen profiel. Lezen mag jijzelf, en medespelers
@@ -227,9 +247,29 @@ service cloud.firestore {
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
               && request.resource.data.members.toSet().difference(resource.data.members.toSet()) == [uid()].toSet()
               && resource.data.members.toSet().difference(request.resource.data.members.toSet()).size() == 0)
+          // Een gekoppeld horloge (staat in watchers) mag alleen de live stand bijwerken.
+          || (uid() in resource.data.get('watchers', [])
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['live', 'updated']))
         );
         // Alleen de eigenaar kan het spel verwijderen.
         allow delete: if signedIn() && resource.data.owner == uid();
+      }
+
+      // Horloge koppelen: de telefoon maakt een code van 6 cijfers (10 minuten geldig); het horloge (anoniem ingelogd)
+      // zet daar zijn eigen uid in. Daarna zet de telefoon die uid in 'watchers' van het spel en verwijdert de code.
+      match /watchlinks/{code} {
+        allow create: if signedIn() && code.matches('[0-9]{6}')
+          && request.resource.data.uid == uid()
+          && request.resource.data.keys().hasOnly(['uid', 'path', 'name', 'created', 'expires'])
+          && request.resource.data.path is string && request.resource.data.path.size() <= 120
+          && request.resource.data.name is string && request.resource.data.name.size() <= 80
+          && request.resource.data.expires is int && request.resource.data.expires <= request.time.toMillis() + 15 * 60 * 1000;
+        allow get: if signedIn();
+        allow update: if signedIn() && resource.data.expires > request.time.toMillis()
+          && !('watchUid' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['watchUid'])
+          && request.resource.data.watchUid == uid();
+        allow delete: if signedIn() && resource.data.uid == uid();
       }
 
       // Profielen: iedereen schrijft alleen zijn eigen profiel. Lezen mag jijzelf, en medespelers

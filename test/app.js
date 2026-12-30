@@ -282,6 +282,7 @@ function renderNotify() {}
 // Na elke nieuwe build één keer een pop-up met wat er nieuw is (nieuwste build bovenaan).
 // Bij elke build: een nieuw blok bovenaan BUILDS met eigen teksten in i18n.js.
 const BUILDS = [
+  { id: "2026-12-30a", items: ["wn.shot1", "wn.ss2", "wn.wt1"] },
   { id: "2026-12-29e", items: ["wn.mix1"] },
   { id: "2026-12-29d", items: ["wn.rk3", "wn.aj1"] },
   { id: "2026-12-22a", items: ["wn.ap1"] },
@@ -430,7 +431,8 @@ async function initCloud() {
     // spellen ook op het apparaat bewaren, zodat ze na herladen meteen zichtbaar zijn
     cloud.db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
     cloud.on = true; cloud.loading = false;
-    cloud.auth.getRedirectResult().catch(e => notice(t("login.fail", { msg: errText(e) })));
+    try { if (sessionStorage.getItem(LKEY + "-redirect")) { cloud.justSignedIn = true; sessionStorage.removeItem(LKEY + "-redirect"); } } catch (e) {}
+    cloud.auth.getRedirectResult().then(r => { if (r && r.user) cloud.justSignedIn = true; }).catch(e => notice(t("login.fail", { msg: errText(e) })));
     cloud.auth.onAuthStateChanged(u => { cloud.user = u; onAuth(); });
     if (cfg.googleClientId) initFastLogin(cfg.googleClientId);
   } catch (e) {
@@ -615,6 +617,14 @@ async function copyMainGames() {
     if (n) notice(t("test.copied", { n }));
   } catch (e) { notice(t("test.copyFail", { msg: errText(e) })); }
 }
+let lastTouch = 0;
+function touchActive() {
+  const u = cloud.user, now = Date.now();
+  if (!u || cloud.tracked !== u.uid || now - lastTouch < 15 * 60 * 1000) return;
+  lastTouch = now;
+  col("users").doc(u.uid).update({ lastVisit: now }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") touchActive(); });
 async function trackLogin() {
   const u = cloud.user; if (!u || cloud.tracked === u.uid) return;
   cloud.tracked = u.uid;
@@ -637,6 +647,7 @@ async function trackLogin() {
     };
     // oude Firebase-regels kennen het veld "days" nog niet: dan zonder opslaan
     try { await ref.set(data); } catch (e) { delete data.days; await ref.set(data); }
+    lastTouch = now;
   } catch (e) {}
 }
 // Inlogproblemen kunnen pas na inloggen naar Firebase (alleen ingelogde gebruikers mogen schrijven):
@@ -678,8 +689,13 @@ async function login(useFirebase) {
   p.setCustomParameters({ prompt: "select_account" });
   try { cloud.justSignedIn = true; await cloud.auth.signInWithPopup(p); }
   catch (e) {
-    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await cloud.auth.signInWithRedirect(p);
-    else if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
+    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) {
+      try { sessionStorage.setItem(LKEY + "-redirect", "1"); } catch (e2) {}
+      await cloud.auth.signInWithRedirect(p);
+      return;
+    }
+    cloud.justSignedIn = false; // venster dicht of mislukt: niet als inloggen tellen
+    if (e && e.code === "auth/popup-closed-by-user") loginTrouble(t("login.closed"), e);
     else if (e && e.code !== "auth/cancelled-popup-request") loginTrouble(t("login.fail", { msg: errText(e) }), e);
   }
 }
@@ -905,6 +921,7 @@ async function putOnline(g) {
 
 // Elke wijziging loopt via mutate: online via een transactie op de nieuwste versie, anders in het geheugen
 function mutate(fn) {
+  touchActive(); // scoren of opslaan telt als actief
   const g = current(); if (!g) return;
   if (g.cloud) {
     if (!cloud.on || !cloud.user) { needLogin("login.toEdit"); return; }
@@ -1488,6 +1505,7 @@ function openSsForm(entry) {
   if (!entry) d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0);
   $("ssDate").value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   $("ssTime").value = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  ssShowTime();
   $("ssDur").value = String(entry && [60, 90, 120].includes(+entry.dur) ? entry.dur : 90); $("ssMsg").textContent = "";
   $("ssForm").querySelector("h3").textContent = t(entry ? "ss.editTitle" : "ss.title");
   $("ssForm").querySelector("button[type=submit]").textContent = t(entry ? "ss.save" : "ss.go");
@@ -2377,6 +2395,76 @@ $("unsavedDiscard").onclick = () => {
 $("saveBtn").onclick = saveCurrent;
 
 // ---------- Ranglijst ----------
+// ---------- Ranglijst als afbeelding (vierkant, past als WhatsApp-profielfoto) ----------
+// WhatsApp knipt een profielfoto rond af: alles staat daarom binnen de cirkel.
+const lastRank = { duo: [], spelers: [] };
+async function rankImage(g, mode) {
+  const S = 1080, c = document.createElement("canvas"); c.width = c.height = S;
+  const x = c.getContext("2d"), cx = S / 2;
+  try { await Promise.all(['800 64px "Barlow Condensed"', '700 40px "Barlow Condensed"', '600 30px "Barlow"'].map(f => document.fonts.load(f))); } catch (e) {}
+  const DISP = '"Barlow Condensed","Arial Narrow",sans-serif', BODY = '"Barlow",system-ui,sans-serif';
+  // achtergrond: baan
+  const bg = x.createRadialGradient(cx, cx * 0.8, 80, cx, cx, S * 0.75); bg.addColorStop(0, "#26857a"); bg.addColorStop(1, "#0f3f38");
+  x.fillStyle = bg; x.fillRect(0, 0, S, S);
+  x.strokeStyle = "rgba(255,255,255,.10)"; x.lineWidth = 6;
+  x.strokeRect(120, 60, S - 240, S - 120); x.beginPath(); x.moveTo(120, cx); x.lineTo(S - 120, cx); x.stroke();
+  x.beginPath(); x.moveTo(cx, 60); x.lineTo(cx, S - 60); x.stroke();
+  const nRows = Math.min(5, Math.max(1, (lastRank[mode] || []).filter(r => r.p > 0).length)), off = (5 - nRows) * 53;
+  x.save(); x.translate(0, off);
+  // bal
+  x.fillStyle = "#d9e93a"; x.beginPath(); x.arc(cx, 150, 26, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "#0f3f38"; x.lineWidth = 4; x.beginPath(); x.arc(cx - 26, 150, 22, -0.9, 0.9); x.stroke(); x.beginPath(); x.arc(cx + 26, 150, 22, Math.PI - 0.9, Math.PI + 0.9); x.stroke();
+  const fit = (txt, font, max, size) => { let s = size; do { x.font = font.replace("{s}", s); if (x.measureText(txt).width <= max) return s; s -= 2; } while (s > 16); return s; };
+  x.textAlign = "center"; x.textBaseline = "alphabetic";
+  x.fillStyle = "#d9e93a"; x.font = `700 34px ${BODY}`;
+  const kind = mode === "spelers" ? t("rank.plTitle") : t("rank.duoTitle");
+  x.fillText((t("rank.title") + " · " + kind).toUpperCase(), cx, 222);
+  const title = (g.name || "Padel").toUpperCase(); fit(title, `800 {s}px ${DISP}`, 700, 76);
+  x.fillStyle = "#fff"; x.fillText(title, cx, 292);
+  // rijen (hoogstens 5)
+  const rows = (lastRank[mode] || []).filter(r => r.p > 0).slice(0, 5);
+  const W = 780, left = cx - W / 2, rh = 92, gap = 14, top0 = 330;
+  const rk = r => [r.won, r.dr, r.lo, r.w, r.l].join("|"); let pos = 0;
+  rows.forEach((r, i) => {
+    if (!i || rk(r) !== rk(rows[i - 1])) pos = i + 1; // gelijke stand = gelijke plaats
+    const y = top0 + i * (rh + gap), first = rk(r) === rk(rows[0]) && ((rows[0].won || 0) + (rows[0].w || 0)) > 0;
+    x.fillStyle = first ? "#d9e93a" : "rgba(255,255,255,.12)";
+    x.beginPath(); x.roundRect(left, y, W, rh, 22); x.fill();
+    const ink = first ? "#14302c" : "#fff", soft = first ? "rgba(20,48,44,.7)" : "rgba(255,255,255,.7)";
+    x.fillStyle = ink; x.textAlign = "center"; x.font = `800 52px ${DISP}`; x.fillText(String(pos), left + 52, y + 64);
+    // W G V
+    const cols = [["W", r.won || 0], ["G", r.dr || 0], ["V", r.lo || 0]], cw = 70, sx = left + W - 3 * cw - 14;
+    cols.forEach(([lab, n], k) => {
+      const mx = sx + k * cw + cw / 2;
+      x.fillStyle = soft; x.font = `700 22px ${BODY}`; x.fillText(t(lab === "W" ? "rank.won" : lab === "G" ? "rank.dr" : "rank.lo"), mx, y + 32);
+      x.fillStyle = ink; x.font = `800 44px ${DISP}`; x.fillText(String(n), mx, y + 76);
+    });
+    x.textAlign = "left"; x.fillStyle = ink;
+    const nm = r.name || "?", maxW = sx - (left + 100) - 16;
+    fit(nm, `800 {s}px ${DISP}`, maxW, 48); x.fillText(nm, left + 100, y + 62);
+  });
+  if (!rows.length) { x.textAlign = "center"; x.fillStyle = "#fff"; x.font = `600 34px ${BODY}`; x.fillText(t("shot.empty"), cx, 520); }
+  // voet
+  x.textAlign = "center"; x.fillStyle = "rgba(255,255,255,.85)"; x.font = `700 30px ${DISP}`;
+  const d = new Date(), y0 = top0 + Math.max(rows.length, 1) * (rh + gap) + 40;
+  x.fillText("PADEL GAMES · " + d.toLocaleDateString(lang === "en" ? "en-GB" : "nl-NL", { day: "numeric", month: "short", year: "numeric" }), cx, Math.min(y0 + 20, 920 - off));
+  x.restore();
+  return new Promise(res => c.toBlob(res, "image/png"));
+}
+$("rankShot").onclick = async () => {
+  const g = current(); if (!g) return;
+  const m = (document.querySelector('input[name="rankMode"]:checked') || {}).value;
+  const mode = m === "spelers" ? "spelers" : "duo";
+  const blob = await rankImage(g, mode); if (!blob) return;
+  const name = ("ranglijst-" + (g.name || "padel")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + ".png";
+  const url = URL.createObjectURL(blob), box = $("shotBox");
+  $("shotImg").src = url; box.hidden = false;
+  const file = new File([blob], name, { type: "image/png" });
+  $("shotShare").hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  $("shotShare").onclick = () => navigator.share({ files: [file], title: g.name }).catch(() => {});
+  $("shotSave").href = url; $("shotSave").download = name;
+};
+$("shotClose").onclick = () => { $("shotBox").hidden = true; };
 function renderRank(g) {
   const w = $("wins"); w.innerHTML = "";
   const L = g.live;
@@ -2407,6 +2495,7 @@ function renderRank(g) {
   // Duo's: Sessies, W, G, V (sessies). Spelers: Sessies, Gespeeld, W, V (games).
   const table = (title, sub, label, cols, rows, sort, kind) => {
     rows.sort(sort);
+    lastRank[kind.split(" ")[0]] = rows.map(r => ({ ...r })); // voor de afbeelding van de ranglijst
     const key = r => cols.map(c => r[c.k]).join("|");
     const best = rows[0]; let pos = 0, prev = null;
     const body = rows.map((r, k) => {
@@ -2474,6 +2563,16 @@ async function resolveNames(names) {
   }
   if (found && current()) renderRank(current());
 }
+// Tijd bij Sessie starten: twee eenvoudige keuzelijsten (uur en kwartier) in plaats van de klok van de telefoon,
+// zodat het op elk scherm past en de knoppen in beeld blijven
+function ssShowTime() {
+  const [h, m] = ($("ssTime").value || "20:00").split(":").map(Number);
+  const hh = Math.min(23, Math.max(6, h || 0)), mm = Math.round((m || 0) / 15) * 15;
+  $("ssHour").value = pad2(mm === 60 ? Math.min(23, hh + 1) : hh); $("ssMin").value = pad2(mm === 60 ? 0 : mm);
+  ssSetTime();
+}
+function ssSetTime() { $("ssTime").value = $("ssHour").value + ":" + $("ssMin").value; }
+$("ssHour").addEventListener("change", ssSetTime); $("ssMin").addEventListener("change", ssSetTime);
 const RKEY = "padel-rank-mode";
 function rankMode() { const r = document.querySelector('input[name="rankMode"]:checked'); return r ? r.value : "duo"; }
 function applyRankMode() {
@@ -2876,6 +2975,43 @@ function closePlayMode() {
   syncWake();
 }
 $("playBtn").onclick = openPlayMode;
+
+// ---------- Galaxy Watch koppelen ----------
+// De telefoon maakt een code van 6 cijfers (10 minuten geldig). Het horloge logt anoniem in, zoekt de code op en zet
+// er zijn eigen id in. De telefoon ziet dat en zet het horloge in 'watchers' van het spel: dan mag het horloge de
+// live stand bijwerken (en verder niets). Ontkoppelen haalt alle horloges weer weg.
+let watchUnsub = null, watchTimer = null;
+function closeWatch() {
+  $("watchBox").hidden = true;
+  if (watchUnsub) { watchUnsub(); watchUnsub = null; }
+  clearInterval(watchTimer);
+}
+$("watchBtn").onclick = async () => {
+  const g = current(); if (!g) return;
+  if (!cloud.user) { needLogin("wt.login"); return; }
+  if (!g.cloud) { notice(t("wt.notOnline")); return; }
+  const code = String(Math.floor(100000 + Math.random() * 900000)), expires = Date.now() + 10 * 60 * 1000;
+  const path = (IS_TEST ? "testenv/v1/" : "") + "games/" + g.id, ref = col("watchlinks").doc(code);
+  $("watchBox").hidden = false; $("watchCode").textContent = "…"; $("watchMsg").textContent = "";
+  $("watchHint").textContent = t("wt.hint");
+  $("watchUnlink").hidden = !(g.watchers || []).length;
+  try { await ref.set({ uid: cloud.user.uid, path, name: (g.name || "").slice(0, 80), created: Date.now(), expires }); }
+  catch (e) { $("watchMsg").textContent = t("wt.fail", { msg: errText(e) }); return; }
+  $("watchCode").textContent = code.slice(0, 3) + " " + code.slice(3);
+  const tick = () => { const s = Math.max(0, Math.round((expires - Date.now()) / 1000)); if (!s) { $("watchCode").textContent = "—"; $("watchMsg").textContent = t("wt.expired"); clearInterval(watchTimer); ref.delete().catch(() => {}); } else $("watchMsg").textContent = t("wt.wait", { m: Math.floor(s / 60), s: pad2(s % 60) }); };
+  tick(); clearInterval(watchTimer); watchTimer = setInterval(tick, 1000);
+  if (watchUnsub) watchUnsub();
+  watchUnsub = ref.onSnapshot(d => {
+    const w = d.exists && d.data().watchUid; if (!w) return;
+    clearInterval(watchTimer);
+    mutate(x => { x.watchers = [...new Set([...(x.watchers || []), w])].slice(-6); });
+    ref.delete().catch(() => {});
+    $("watchCode").textContent = "✓"; $("watchMsg").textContent = t("wt.done"); $("watchUnlink").hidden = false;
+    if (watchUnsub) { watchUnsub(); watchUnsub = null; }
+  }, () => {});
+};
+$("watchClose").onclick = closeWatch;
+$("watchUnlink").onclick = () => { mutate(x => { x.watchers = []; }); $("watchUnlink").hidden = true; $("watchMsg").textContent = t("wt.unlinked"); };
 $("pmClose").onclick = closePlayMode;
 $("pm0").onclick = () => pmMatch ? extraPlus(pmMatch - 1, 0) : duoPlus(0);
 $("pm1").onclick = () => pmMatch ? extraPlus(pmMatch - 1, 1) : duoPlus(1);

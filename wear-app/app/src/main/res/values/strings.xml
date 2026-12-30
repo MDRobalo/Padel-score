@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Padel Games</string>
+    <string name="pair_title">Code uit de app</string>
+    <string name="pair_help">Telefoon: spel › Stand › ⌚ Horloge koppelen</string>
+    <string name="pair_busy">Koppelen…</string>
+    <string name="pair_wait">Gekoppeld. Even wachten op de telefoon…</string>
+    <string name="err_code">Code onbekend of verlopen</string>
+    <string name="err_net">Geen verbinding. Probeer opnieuw.</string>
+    <string name="err_access">Geen toegang meer tot dit spel. Koppel opnieuw.</string>
+    <string name="match">Wedstrijd %1$d</string>
+    <string name="locked">Stand staat vast</string>
+    <string name="unlink_q">Ontkoppelen van %1$s?</string>
+    <string name="yes">Ja</string>
+    <string name="no">Nee</string>
+    <string name="retry">Opnieuw</string>
+    <string name="undo">Ongedaan maken</string>
+</resources>
